@@ -57,6 +57,7 @@ class NotifListener : NotificationListenerService() {
         handler.removeCallbacks(reconnect)
         reconnectAttempts = 0
         connected = this
+        connectedFlow.value = true
         media?.stop()
         media = MediaMonitor(applicationContext).also { it.start() }
         // Уже висящие уведомления разбираем в фоне без показа сообщений — они не новые
@@ -77,6 +78,7 @@ class NotifListener : NotificationListenerService() {
             HotspotMonitor.notificationsUnavailable()
             clearableKeys.clear()
             connected = null
+            connectedFlow.value = false
         }
         media?.stop()
         media = null
@@ -98,6 +100,7 @@ class NotifListener : NotificationListenerService() {
             HotspotMonitor.notificationsUnavailable()
             clearableKeys.clear()
             connected = null
+            connectedFlow.value = false
         }
         handler.removeCallbacksAndMessages(null)
         workerHandler?.removeCallbacksAndMessages(null)
@@ -111,6 +114,7 @@ class NotifListener : NotificationListenerService() {
 
     companion object {
         @Volatile private var connected: NotifListener? = null
+        internal val connectedFlow = MutableStateFlow(false)
         private val clearableKeys = ConcurrentHashMap<String, Boolean>()
         private var lastReconnectAt = -30_000L
 
@@ -166,7 +170,13 @@ class NotifListener : NotificationListenerService() {
             NotifDebug.add(sbn.packageName, com.akira.island.core.tr("Не удалось прочитать уведомление", "Could not read notification"))
             true
         }
-        handler.post { runCatching { media?.onNotificationPosted(sbn, excludedCapture = !acceptMedia) } }
+        val m = media ?: return
+        if (!acceptMedia || sbn.packageName == SPOTIFY_PACKAGE ||
+            sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
+            m.tracksNotificationKey(sbn.key)
+        ) {
+            handler.post { runCatching { m.onNotificationPosted(sbn, excludedCapture = !acceptMedia) } }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -176,7 +186,10 @@ class NotifListener : NotificationListenerService() {
             HotspotMonitor.onRemoved(key)
             runCatching { NotificationParser.onRemoved(key) }
         }
-        handler.post { runCatching { media?.onNotificationRemoved(key) } }
+        val m = media ?: return
+        if (m.tracksNotificationKey(key)) {
+            handler.post { runCatching { m.onNotificationRemoved(key) } }
+        }
     }
 }
 
@@ -197,6 +210,13 @@ object NotificationParser {
     }
     private val elapsedLabel = Regex("""^(?:elapsed(?: time)?|duration|recording time|время записи|длительность|тривалість|dauer|durée|duración|duração)\s*[:·]\s*""",
         RegexOption.IGNORE_CASE)
+    private val recordingTextKeys = arrayOf(
+        Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT,
+        Notification.EXTRA_INFO_TEXT, Notification.EXTRA_SUMMARY_TEXT,
+    )
+    private val clockExtraKeys = arrayOf(
+        Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT,
+    )
     private data class RecorderLayout(val status: String?, val elapsedMs: Long?)
 
     /** Returns false when this notification is excluded from all island activity routing. */
@@ -224,44 +244,48 @@ object NotificationParser {
         }
 
         val ticking = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) && n.`when` > 0
-        // Многие диктофоны дают только время/паузу. Android 14+ также допускает FGS-плашку без ongoing.
-        // The recording name may contain a date/time; prefer the live status over its title.
-        val recordingTexts = listOf(Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT,
-            Notification.EXTRA_INFO_TEXT, Notification.EXTRA_SUMMARY_TEXT)
-            .mapNotNull { ex.getCharSequence(it)?.toString() } +
-            ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().map(CharSequence::toString)
-        val expandedTitle = ex.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString().orEmpty()
-        val recordingTitle = if (isRecordingLayoutStatus(title)) title else expandedTitle.takeIf(::isExplicitRecordingStatus) ?: title
-        var recordingElapsed = recordingTexts.firstNotNullOfOrNull { ClockScreenParser.find(it) }
-            ?: ClockScreenParser.parse(title.trim()) ?: ClockScreenParser.parse(expandedTitle.trim())
-            ?: ClockScreenParser.find(recordingTitle.takeIf(::isRecordingLayoutStatus))
-        val recordingActions = n.actions.orEmpty().filter { it.actionIntent != null }
-        val recordingPause = recordingActions.firstOrNull { isPauseRecordingAction(it.title?.toString().orEmpty()) }?.actionIntent
-        val recordingResume = recordingActions.firstOrNull { isResumeRecordingAction(it.title?.toString().orEmpty()) }?.actionIntent
-        val recordingStop = recordingActions.firstOrNull { isFinishRecordingAction(sbn.packageName, it.title?.toString().orEmpty()) }?.actionIntent
-        val namedRecordingAction = recordingActions.any { isSpecificRecordingAction(it.title?.toString().orEmpty()) }
-        val saveAction = recordingActions.any { isSaveRecordingAction(sbn.packageName, it.title?.toString().orEmpty()) }
-        fun matchRecording(texts: List<String>) = classifyRecording(sbn.packageName, recordingTitle,
-            texts.joinToString("\n"), ongoing, recordingStop != null,
-            hasChronometer = ticking, hasElapsedTime = recordingElapsed != null,
-            hasPauseAction = recordingPause != null, hasResumeAction = recordingResume != null,
-            foregroundService = n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0, hasProgress = hasProgress,
-            mediaNotification = isMedia, hasRecordingAction = namedRecordingAction, hasSaveAction = saveAction)
-        var recording = matchRecording(recordingTexts)
-        val needsRecorderLayout = !recording.recording || !ticking && recordingElapsed == null ||
-            recordingPause == null && recordingResume == null
-        if (call == null && needsRecorderLayout && (isVoiceRecorderPackage(sbn.packageName) || namedRecordingAction) &&
-            !recording.finished && !recording.ignoreNotification) {
-            // Some recorder layouts keep the live status and the timer outside the standard extras.
-            val layout = readRecorderLayout(context, n)
-            if (layout != null && (recording.recording || layout.status != null || namedRecordingAction)) {
-                recordingElapsed = layout.elapsedMs ?: recordingElapsed
-                recording = matchRecording(recordingTexts + listOfNotNull(layout.status))
+        var recordingElapsed: Long? = null
+        var recordingPause: PendingIntent? = null
+        var recordingResume: PendingIntent? = null
+        var recordingStop: PendingIntent? = null
+        var recording = RecordingMatch()
+        if (call == null) {
+            val recordingTexts = buildList {
+                for (k in recordingTextKeys) ex.getCharSequence(k)?.toString()?.let(::add)
+                ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { add(it.toString()) }
             }
-        }
-        if (call == null && recording.ignoreNotification) {
-            onRemoved(sbn.key)
-            return false
+            val expandedTitle = ex.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString().orEmpty()
+            val recordingTitle = if (isRecordingLayoutStatus(title)) title else expandedTitle.takeIf(::isExplicitRecordingStatus) ?: title
+            recordingElapsed = recordingTexts.firstNotNullOfOrNull { ClockScreenParser.find(it) }
+                ?: ClockScreenParser.parse(title.trim()) ?: ClockScreenParser.parse(expandedTitle.trim())
+                ?: ClockScreenParser.find(recordingTitle.takeIf(::isRecordingLayoutStatus))
+            val recordingActions = n.actions.orEmpty().filter { it.actionIntent != null }
+            recordingPause = recordingActions.firstOrNull { isPauseRecordingAction(it.title?.toString().orEmpty()) }?.actionIntent
+            recordingResume = recordingActions.firstOrNull { isResumeRecordingAction(it.title?.toString().orEmpty()) }?.actionIntent
+            recordingStop = recordingActions.firstOrNull { isFinishRecordingAction(sbn.packageName, it.title?.toString().orEmpty()) }?.actionIntent
+            val namedRecordingAction = recordingActions.any { isSpecificRecordingAction(it.title?.toString().orEmpty()) }
+            val saveAction = recordingActions.any { isSaveRecordingAction(sbn.packageName, it.title?.toString().orEmpty()) }
+            fun matchRecording(texts: List<String>) = classifyRecording(sbn.packageName, recordingTitle,
+                texts.joinToString("\n"), ongoing, recordingStop != null,
+                hasChronometer = ticking, hasElapsedTime = recordingElapsed != null,
+                hasPauseAction = recordingPause != null, hasResumeAction = recordingResume != null,
+                foregroundService = n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0, hasProgress = hasProgress,
+                mediaNotification = isMedia, hasRecordingAction = namedRecordingAction, hasSaveAction = saveAction)
+            recording = matchRecording(recordingTexts)
+            val needsRecorderLayout = !recording.recording || !ticking && recordingElapsed == null ||
+                recordingPause == null && recordingResume == null
+            if (needsRecorderLayout && (isVoiceRecorderPackage(sbn.packageName) || namedRecordingAction) &&
+                !recording.finished && !recording.ignoreNotification) {
+                val layout = readRecorderLayout(context, n)
+                if (layout != null && (recording.recording || layout.status != null || namedRecordingAction)) {
+                    recordingElapsed = layout.elapsedMs ?: recordingElapsed
+                    recording = matchRecording(recordingTexts + listOfNotNull(layout.status))
+                }
+            }
+            if (recording.ignoreNotification) {
+                onRemoved(sbn.key)
+                return false
+            }
         }
 
         val recorder = call == null && recording.recording
@@ -289,16 +313,12 @@ object NotificationParser {
         val buttons = if (clock) ClockWords.buttons(n.actions) else emptyMap()
         // Таймер или секундомер «Часов» на паузе: счёт стоит, время только в тексте, а в кнопках — «Продолжить»
         val pausedMs = if (clock && !ticking && call == null && !isMedia && ClockAction.START in buttons) {
-            listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT)
-                .firstNotNullOfOrNull { ClockScreenParser.find(ex.getCharSequence(it)) }
+            clockExtraKeys.firstNotNullOfOrNull { ClockScreenParser.find(ex.getCharSequence(it)) }
         } else {
             null
         }
-        // Идущий таймер или секундомер «Часов», у которого время только в тексте (каждую секунду новое), а не
-        // системным отсчётом: так у части оболочек (Xiaomi, vivo и др.) — остров ведёт отсчёт сам от этого времени
-        val texts = listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT)
         val runningMs = if (clock && !ticking && pausedMs == null && call == null && !isMedia && ClockAction.PAUSE in buttons) {
-            texts.firstNotNullOfOrNull { ClockScreenParser.find(ex.getCharSequence(it)) }
+            clockExtraKeys.firstNotNullOfOrNull { ClockScreenParser.find(ex.getCharSequence(it)) }
         } else {
             null
         }

@@ -147,7 +147,8 @@ internal fun VinylRecord(m: MediaInfo, s: IslandSettings, size: Dp) {
         tween(if (spinning) 1_000 else 1_600, easing = FastOutSlowInEasing), label = "vinylSpeed")
     val clock = rememberFxClock(!s.reduceEffects && (spinning || speed.value > 0.002f))
     val spin = remember { SpinIntegrator(RECORD_PERIOD_MS) }
-    val tilt = IslandBus.glassTilt.collectAsState()
+    val tilt = if (s.liquidGlass && !s.reduceEffects) IslandBus.glassTilt.collectAsState()
+        else remember { mutableStateOf(com.akira.island.core.GlassTilt.Zero) }
     val art = m.art
     val labelTint = m.accent
     // Наклейка сменяется на новую обложку плавно, не сбрасывая вращение

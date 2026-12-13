@@ -608,7 +608,16 @@ private val legacyEventPairs = mapOf(
     "evUsb" to ("evUsbOn" to "evUsbOff"),
 )
 
+private val legacyEventKeys = arrayOf(
+    "\"evChargeStart\"", "\"evChargeStop\"", "\"evWifiOn\"", "\"evWifiOff\"",
+    "\"evHeadsetOn\"", "\"evHeadsetOff\"", "\"evAirplaneOn\"", "\"evAirplaneOff\"",
+    "\"evUsbOn\"", "\"evUsbOff\"",
+)
+
 internal fun Json.decodeIslandSettings(raw: String): IslandSettings {
+    if (legacyEventKeys.none { it in raw }) {
+        return decodeFromString(IslandSettings.serializer(), raw)
+    }
     val saved = parseToJsonElement(raw).jsonObject
     fun oldToggle(key: String) = (saved[key] as? JsonPrimitive)?.booleanOrNull ?: true
     val settings = buildJsonObject {

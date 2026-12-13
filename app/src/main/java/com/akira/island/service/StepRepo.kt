@@ -10,6 +10,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.akira.island.core.IslandBus
 import com.akira.island.data.ExtrasRepo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** Hardware counter deltas; never presents the boot total as today's step count. */
 internal class DailySteps(var day: String = "", var previous: Long = -1, var count: Long = 0) {
@@ -56,6 +58,17 @@ object StepRepo {
                 var savedDay = tracker.day
                 var savedCount = tracker.count
                 var savedPrev = tracker.previous
+                var cachedDay = ""
+                var nextDayStartMs = 0L
+                fun currentDay(): String {
+                    val nowWall = System.currentTimeMillis()
+                    if (nowWall >= nextDayStartMs || cachedDay.isEmpty()) {
+                        val today = LocalDate.now()
+                        cachedDay = today.toString()
+                        nextDayStartMs = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    }
+                    return cachedDay
+                }
                 fun persistAsync(day: String, prev: Long, totalCount: Long) {
                     scope.launch(io) {
                         prefs.edit().putString("day", day).putLong("last", prev).putLong("count", totalCount).apply()
@@ -65,7 +78,7 @@ object StepRepo {
                     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
                     override fun onSensorChanged(event: SensorEvent) {
                         val total = event.values.firstOrNull()?.takeIf { it.isFinite() && it >= 0 }?.toLong() ?: return
-                        val today = LocalDate.now().toString()
+                        val today = currentDay()
                         val dayChanged = today != tracker.day
                         val updated = tracker.sample(today, total)
                         count.value = updated
@@ -79,14 +92,20 @@ object StepRepo {
                         }
                     }
                 }
+                val flushJob = scope.launch {
+                    IslandBus.expanded.collect { exp ->
+                        if (exp) runCatching { manager.flush(listener) }
+                    }
+                }
                 try {
-                    if (manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL, 5_000_000)) awaitCancellation()
+                    if (manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL, 60_000_000)) awaitCancellation()
                 } catch (_: SecurityException) {
                     // Access can be revoked after the permission check; keep the rest of the island alive.
                     count.value = null
                 } catch (_: IllegalStateException) {
                     count.value = null
                 } finally {
+                    flushJob.cancel()
                     manager.unregisterListener(listener)
                     if (tracker.day != savedDay || tracker.count != savedCount || tracker.previous != savedPrev) {
                         prefs.edit().putString("day", tracker.day).putLong("last", tracker.previous).putLong("count", tracker.count).apply()

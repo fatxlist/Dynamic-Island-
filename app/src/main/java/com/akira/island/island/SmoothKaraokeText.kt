@@ -145,7 +145,9 @@ private fun ScrollingKaraokeLine(
     follow: () -> Float,
 ) {
     var viewport by remember { mutableIntStateOf(0) }
+    var textWidth by remember(text) { mutableIntStateOf(0) }
     var rtl by remember(text) { mutableStateOf(false) }
+    val overflows = viewport > 0 && textWidth > viewport
     fun offset(): Float {
         val layout = mask.layout ?: return 0f
         val full = layout.size.width.toFloat()
@@ -159,7 +161,7 @@ private fun ScrollingKaraokeLine(
             .fillMaxWidth()
             .clipToBounds()
             .onSizeChanged { viewport = it.width }
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .then(if (overflows) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier)
             .drawWithCache {
                 val fade = 18.dp.toPx().coerceAtMost(size.width / 4)
                 val leftBrush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.White, startX = 0f, endX = fade)
@@ -183,6 +185,7 @@ private fun ScrollingKaraokeLine(
             fontWeight = FontWeight.SemiBold.island, maxLines = 1, softWrap = false,
             onTextLayout = {
                 mask.layout = it
+                textWidth = it.size.width
                 rtl = it.getParagraphDirection(0) == ResolvedTextDirection.Rtl
             },
             modifier = Modifier

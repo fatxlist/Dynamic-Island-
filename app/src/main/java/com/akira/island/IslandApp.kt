@@ -43,6 +43,7 @@ class IslandApp : Application() {
         if (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_BACKGROUND) {
             com.akira.island.service.NotificationParser.clearIconCache()
             com.akira.island.island.VinylDiscCache.clear()
+            com.akira.island.ui.AppPickerCache.clear()
         }
     }
 }

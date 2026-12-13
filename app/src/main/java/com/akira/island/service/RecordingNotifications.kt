@@ -51,6 +51,9 @@ private val playbackWords = listOf("playing", "playback", "listening", "восп
 private val finishedWords = listOf("recording saved", "saved recording", "recording complete", "recording finished", "recording stopped",
     "saving recording", "processing recording", "запись сохраняется", "сохранение записи", "запись сохран", "запись заверш", "запись останов", "записано", "rekaman disimpan", "enregistrement terminé")
 private val transferWords = listOf("download", "upload", "загруз", "скачив", "unduh", "mengunggah", "télécharg")
+private val explicitActiveHeadings = setOf("запись", "аудиозапись", "enregistrement", "rekaman", "録音", "녹음")
+private val tapStopWords = listOf("tap", "touch", "нажм", "коснит", "tocar", "ketuk", "appuyez")
+private val pausedDescWords = listOf("paused", "пауза", "приостановлена", "приостановлено", "en pause")
 
 private fun String.normalized() = lowercase(Locale.ROOT).replace('ё', 'е')
 private fun String.statusLabel(): String {
@@ -109,10 +112,9 @@ internal fun classifyRecording(
     // When recording controls or a live status identify an active recording, the title can be any file name.
     val description = if (voiceControls || knownVoice && reportedSession) status else combined
     if (finishedWords.any { it in description }) return RecordingMatch(finished = true)
-    val explicitActive = activeWords.any { it in combined } || heading in
-        setOf("запись", "аудиозапись", "enregistrement", "rekaman", "録音", "녹음")
+    val explicitActive = activeWords.any { it in combined } || heading in explicitActiveHeadings
     val tapStop = recordWords && isStopRecordingAction(combined) &&
-        listOf("tap", "touch", "нажм", "коснит", "tocar", "ketuk", "appuyez").any { it in combined }
+        tapStopWords.any { it in combined }
     // Recorder can use MediaStyle for its recording service as well as for playing saved files.
     // A media token is not a recording veto, and generic playback Pause/Stop is not recording evidence.
     val playback = (knownVoice || mediaNotification) && !voiceControls &&
@@ -162,7 +164,7 @@ internal fun classifyRecording(
         else -> RecordingKind.GENERIC
     }
     return RecordingMatch(kind, tapStop, paused = hasResumeAction && !hasPauseAction ||
-        listOf("paused", "пауза", "приостановлена", "приостановлено", "en pause").any { it in description } ||
+        pausedDescWords.any { it in description } ||
         status.lineSequence().any { it.statusLabel() in pausedRecordingStatuses } ||
         !voiceControls && !currentStatus && heading.statusLabel() in pausedRecordingStatuses)
 }

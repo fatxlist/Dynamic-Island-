@@ -33,13 +33,13 @@ import com.akira.island.core.IslandBus
 import com.akira.island.core.Notice
 import com.akira.island.data.SettingsRepo
 import kotlin.math.abs
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Системные события, которые остров показывает короткими уведомлениями. */
 class SystemEvents(private val context: Context) {
@@ -52,18 +52,31 @@ class SystemEvents(private val context: Context) {
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val batteryManager = context.getSystemService(BatteryManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
     private var active = false
     private val chargeEta = com.akira.island.core.AdaptiveChargeEta()
     private val batterySample = object : Runnable {
         override fun run() {
             if (!active || !IslandBus.screenOn.value) return
             refreshBattery()
-            if (IslandBus.battery.value.charging) main.postDelayed(this, 15_000)
+            val interval = batterySampleIntervalMs(
+                active, IslandBus.screenOn.value, IslandBus.battery.value.charging,
+                IslandBus.expanded.value, s.adaptiveChargeEta,
+            )
+            if (interval > 0L) main.postDelayed(this, interval)
         }
     }
     private var vpnState: Boolean? = null
     private var debugState: Pair<Boolean?, Boolean?>? = null
-    private var connectionJob: kotlinx.coroutines.Job? = null
+    private var observersJob: kotlinx.coroutines.Job? = null
+    private var expandedJob: kotlinx.coroutines.Job? = null
+    private var wifiRegistered = false
+    private var vpnRegistered = false
+    private var debuggingRegistered = false
+    private var brightnessRegistered = false
+    private var lastBatteryLevel = -2
+    private var lastBatteryPlugged = -1
+    private var lastRemainingMs: Long? = null
     private val s get() = SettingsRepo.current
     private val chargeCue = Runnable {
         if (active && s.evCharging && IslandBus.screenOn.value && !IslandBus.expanded.value) {
@@ -78,6 +91,7 @@ class SystemEvents(private val context: Context) {
     private val headsetBattery = HeadsetBatteryTracker()
     private var headsetNoticeJob: kotlinx.coroutines.Job? = null
     private val wifiNetworks = HashSet<Network>()
+    private val vpnNetworks = HashSet<Network>()
     /** Когда подключили или отключили зарядку — кабель от компьютера не должен давать вторую плашку «USB» */
     private var lastPowerChange = 0L
 
@@ -116,29 +130,57 @@ class SystemEvents(private val context: Context) {
     }
 
     private val vpnCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { main.post { if (active) readVpn(announce = true) } }
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            main.post { if (active) readVpn(announce = true) }
+        override fun onAvailable(network: Network) {
+            main.post {
+                if (!active) return@post
+                vpnNetworks += network
+                applyVpn(vpnNetworks.isNotEmpty(), announce = true)
+            }
         }
-        override fun onLost(network: Network) { main.post { if (active) readVpn(announce = true) } }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            main.post {
+                if (!active) return@post
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) vpnNetworks += network
+                else vpnNetworks.remove(network)
+                applyVpn(vpnNetworks.isNotEmpty(), announce = true)
+            }
+        }
+        override fun onLost(network: Network) {
+            main.post {
+                if (!active) return@post
+                vpnNetworks.remove(network)
+                applyVpn(vpnNetworks.isNotEmpty(), announce = true)
+            }
+        }
     }
 
-    @Suppress("DEPRECATION")
-    private fun readVpn(announce: Boolean) {
-        val next = runCatching {
-            val manager = connectivity ?: return@runCatching null
-            manager.allNetworks.any { network ->
-                manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-            }
-        }.getOrNull()
+    private fun applyVpn(next: Boolean?, announce: Boolean) {
         val previous = vpnState
         vpnState = next
         SystemEventObservation.state.update { it.copy(vpn = next) }
         if (announce && eventChanged(previous, next)) connectionNotice(s.evVpn, ConnectionEvent.VPN.notice(next == true))
     }
 
+    @Suppress("DEPRECATION")
+    private fun readVpnAsync(announce: Boolean) {
+        IslandBus.scope.launch {
+            val activeVpns = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = connectivity ?: return@runCatching null
+                    manager.allNetworks.filter { network ->
+                        manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    }
+                }.getOrNull()
+            }
+            if (!active) return@launch
+            vpnNetworks.clear()
+            if (activeVpns != null) vpnNetworks.addAll(activeVpns)
+            applyVpn(activeVpns?.isNotEmpty(), announce)
+        }
+    }
+
     private val debuggingObserver = object : ContentObserver(main) {
-        override fun onChange(selfChange: Boolean) = readDebugging(announce = true)
+        override fun onChange(selfChange: Boolean) = readDebuggingAsync(announce = true)
     }
 
     private val brightnessObserver = object : ContentObserver(main) {
@@ -183,56 +225,107 @@ class SystemEvents(private val context: Context) {
 
         dnd = isDnd()
         IslandBus.dnd.value = dnd == true
-        IslandBus.ringer.value = context.getSystemService(AudioManager::class.java)?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
-        val power = context.getSystemService(PowerManager::class.java)
+        IslandBus.ringer.value = audio?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
         IslandBus.screenOn.value = power?.isInteractive ?: true
         refreshBattery()
         IslandBus.powerSave.value = power?.isPowerSaveMode == true
         IslandBus.locked.value = isLocked()
         IslandBus.keyguard.value = isKeyguard()
         brightnessMode = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
-        runCatching {
-            context.contentResolver.registerContentObserver(
-                Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false, brightnessObserver,
-            )
-        }
-        readVpn(announce = false)
-        readDebugging(announce = false)
-        connectionJob = IslandBus.scope.launch {
-            combine(SettingsRepo.state, IslandBus.screenOn, IslandBus.powerSave) { settings, screen, saving ->
-                if (screen && (settings.evVpn || settings.evDebugging)) {
-                    if (saving && settings.batterySaver) 10_000L else 2_000L
-                } else 0L
-            }.distinctUntilChanged().collectLatest { interval ->
-                if (interval > 0) while (active) {
-                    if (s.evVpn) readVpn(announce = true)
-                    if (s.evDebugging) readDebugging(announce = true)
-                    delay(interval)
-                }
+        readVpnAsync(announce = false)
+        readDebuggingAsync(announce = false)
+        expandedJob = IslandBus.scope.launch {
+            IslandBus.expanded.collect { exp ->
+                if (!active) return@collect
+                if (exp && IslandBus.screenOn.value && IslandBus.battery.value.charging) refreshBattery()
+                scheduleBatterySample()
             }
         }
-        listOf(Settings.Global.ADB_ENABLED, WIRELESS_DEBUGGING).forEach { key ->
-            runCatching { context.contentResolver.registerContentObserver(Settings.Global.getUriFor(key), false, debuggingObserver) }
+        observersJob = IslandBus.scope.launch {
+            SettingsRepo.state
+                .map { listOf(it.evWifi, it.evVpn, it.evDebugging, it.evBrightness) }
+                .distinctUntilChanged()
+                .collect { (wifi, vpn, debug, bright) ->
+                    if (!active) return@collect
+                    syncWifiCallback(wifi)
+                    syncVpnCallback(vpn)
+                    syncDebuggingObserver(debug)
+                    syncBrightnessObserver(bright)
+                }
         }
-        runCatching {
-            connectivity?.registerNetworkCallback(
-                // Defaults also require TRUSTED and NOT_RESTRICTED, excluding some VPNs.
-                NetworkRequest.Builder().apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) clearCapabilities()
-                    else {
-                        removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                        removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
-                        removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-                    }
-                }.addTransportType(NetworkCapabilities.TRANSPORT_VPN).build(), vpnCallback,
-            )
-        }
+    }
 
-        runCatching {
-            connectivity?.registerNetworkCallback(
-                NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
-                wifiCallback,
-            )
+    private fun syncWifiCallback(enabled: Boolean) {
+        if (enabled == wifiRegistered) return
+        if (enabled) {
+            runCatching {
+                connectivity?.registerNetworkCallback(
+                    NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+                    wifiCallback,
+                )
+            }.onSuccess { wifiRegistered = true }
+        } else {
+            runCatching { connectivity?.unregisterNetworkCallback(wifiCallback) }
+            wifiNetworks.clear()
+            wifiRegistered = false
+        }
+    }
+
+    private fun syncVpnCallback(enabled: Boolean) {
+        if (enabled == vpnRegistered) return
+        if (enabled) {
+            runCatching {
+                connectivity?.registerNetworkCallback(
+                    // Defaults also require TRUSTED and NOT_RESTRICTED, excluding some VPNs.
+                    NetworkRequest.Builder().apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) clearCapabilities()
+                        else {
+                            removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                            removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+                            removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                        }
+                    }.addTransportType(NetworkCapabilities.TRANSPORT_VPN).build(), vpnCallback,
+                )
+            }.onSuccess {
+                vpnRegistered = true
+                readVpnAsync(announce = false)
+            }
+        } else {
+            runCatching { connectivity?.unregisterNetworkCallback(vpnCallback) }
+            vpnNetworks.clear()
+            vpnRegistered = false
+        }
+    }
+
+    private fun syncDebuggingObserver(enabled: Boolean) {
+        if (enabled == debuggingRegistered) return
+        if (enabled) {
+            var ok = false
+            listOf(Settings.Global.ADB_ENABLED, WIRELESS_DEBUGGING).forEach { key ->
+                runCatching {
+                    context.contentResolver.registerContentObserver(Settings.Global.getUriFor(key), false, debuggingObserver)
+                }.onSuccess { ok = true }
+            }
+            debuggingRegistered = ok
+            if (ok) readDebuggingAsync(announce = false)
+        } else {
+            runCatching { context.contentResolver.unregisterContentObserver(debuggingObserver) }
+            debuggingRegistered = false
+        }
+    }
+
+    private fun syncBrightnessObserver(enabled: Boolean) {
+        if (enabled == brightnessRegistered) return
+        if (enabled) {
+            brightnessMode = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+            runCatching {
+                context.contentResolver.registerContentObserver(
+                    Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false, brightnessObserver,
+                )
+            }.onSuccess { brightnessRegistered = true }
+        } else {
+            runCatching { context.contentResolver.unregisterContentObserver(brightnessObserver) }
+            brightnessRegistered = false
         }
     }
 
@@ -242,15 +335,16 @@ class SystemEvents(private val context: Context) {
         IslandBus.chargingPulse.value = null
         HotspotMonitor.broadcastStopped()
         SystemEventObservation.state.update { it.copy(observing = false) }
-        connectionJob?.cancel(); connectionJob = null
+        observersJob?.cancel(); observersJob = null
+        expandedJob?.cancel(); expandedJob = null
         headsetNoticeJob?.cancel(); headsetNoticeJob = null
         headsetBattery.clear()
         main.removeCallbacks(batterySample)
         runCatching { context.unregisterReceiver(receiver) }
-        runCatching { context.contentResolver.unregisterContentObserver(brightnessObserver) }
-        runCatching { connectivity?.unregisterNetworkCallback(wifiCallback) }
-        runCatching { connectivity?.unregisterNetworkCallback(vpnCallback) }
-        runCatching { context.contentResolver.unregisterContentObserver(debuggingObserver) }
+        syncBrightnessObserver(false)
+        syncWifiCallback(false)
+        syncVpnCallback(false)
+        syncDebuggingObserver(false)
     }
 
     private fun handle(intent: Intent, initialSticky: Boolean) {
@@ -313,10 +407,12 @@ class SystemEvents(private val context: Context) {
                 scheduleBatterySample()
                 IslandBus.locked.value = isLocked()
                 IslandBus.keyguard.value = isKeyguard()
+                if (s.evVpn) readVpnAsync(announce = true)
+                if (s.evDebugging) readDebuggingAsync(announce = true)
             }
 
             PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
-                IslandBus.powerSave.value = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                IslandBus.powerSave.value = power?.isPowerSaveMode == true
 
             NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                 val on = isDnd()
@@ -437,21 +533,30 @@ class SystemEvents(private val context: Context) {
             filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
     }
 
-    private fun readDebugging(announce: Boolean) {
+    private fun readDebuggingAsync(announce: Boolean) {
         // A missing/denied setting is unknown. A default false hid unsupported readings.
         fun read(key: String): Boolean? = runCatching { Settings.Global.getInt(context.contentResolver, key) != 0 }.getOrNull()
-        val next = read(Settings.Global.ADB_ENABLED) to read(WIRELESS_DEBUGGING)
-        val old = debugState
-        debugState = next
-        SystemEventObservation.state.update { it.copy(usbDebug = next.first, wirelessDebug = next.second) }
-        if (!announce || old == null) return
-        if (eventChanged(old.first, next.first)) connectionNotice(s.evDebugging, ConnectionEvent.USB_DEBUG.notice(next.first == true))
-        if (eventChanged(old.second, next.second)) connectionNotice(s.evDebugging, ConnectionEvent.WIRELESS_DEBUG.notice(next.second == true))
+        IslandBus.scope.launch {
+            val next = withContext(Dispatchers.IO) {
+                read(Settings.Global.ADB_ENABLED) to read(WIRELESS_DEBUGGING)
+            }
+            if (!active) return@launch
+            val old = debugState
+            debugState = next
+            SystemEventObservation.state.update { it.copy(usbDebug = next.first, wirelessDebug = next.second) }
+            if (!announce || old == null) return@launch
+            if (eventChanged(old.first, next.first)) connectionNotice(s.evDebugging, ConnectionEvent.USB_DEBUG.notice(next.first == true))
+            if (eventChanged(old.second, next.second)) connectionNotice(s.evDebugging, ConnectionEvent.WIRELESS_DEBUG.notice(next.second == true))
+        }
     }
 
     private fun scheduleBatterySample() {
         main.removeCallbacks(batterySample)
-        if (active && IslandBus.screenOn.value && IslandBus.battery.value.charging) main.postDelayed(batterySample, 15_000)
+        val interval = batterySampleIntervalMs(
+            active, IslandBus.screenOn.value, IslandBus.battery.value.charging,
+            IslandBus.expanded.value, s.adaptiveChargeEta,
+        )
+        if (interval > 0L) main.postDelayed(batterySample, interval)
     }
 
     private fun refreshBattery() {
@@ -464,13 +569,24 @@ class SystemEvents(private val context: Context) {
         val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
         val charging = plugged != 0 &&
             (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
-        val current = BatteryReadings.currentMa(runCatching {
+        val expanded = IslandBus.expanded.value
+        val screenOn = IslandBus.screenOn.value
+        val levelOrPlugChanged = level != lastBatteryLevel || plugged != lastBatteryPlugged
+        lastBatteryLevel = level
+        lastBatteryPlugged = plugged
+        val readTelemetry = shouldReadBatteryTelemetry(expanded, screenOn, charging)
+        val current = if (readTelemetry) BatteryReadings.currentMa(runCatching {
             batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE
-        }.getOrDefault(Int.MIN_VALUE), charging)
-        val voltage = BatteryReadings.voltageV(intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1))
-        val remaining = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && charging && level < 100) {
-            BatteryReadings.remainingMs(runCatching { batteryManager?.computeChargeTimeRemaining() ?: -1L }.getOrDefault(-1L), charging)
-        } else null
+        }.getOrDefault(Int.MIN_VALUE), charging) else null
+        val voltage = if (readTelemetry) BatteryReadings.voltageV(intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)) else null
+        val remaining = when {
+            !charging || level >= 100 -> null
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                shouldQueryChargeTimeRemaining(expanded, screenOn, charging, level, s.adaptiveChargeEta, levelOrPlugChanged) ->
+                BatteryReadings.remainingMs(runCatching { batteryManager?.computeChargeTimeRemaining() ?: -1L }.getOrDefault(-1L), charging)
+            else -> lastRemainingMs
+        }
+        lastRemainingMs = remaining
         val fallback = if (s.adaptiveChargeEta) chargeEta.observe(SystemClock.elapsedRealtime(), level,
             charging, plugged, remaining) else { chargeEta.reset(); null }
         IslandBus.battery.value = BatteryInfo(level, charging, current, voltage,
@@ -494,4 +610,33 @@ class SystemEvents(private val context: Context) {
         const val WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
         const val WIRELESS_DEBUGGING = "adb_wifi_enabled"
     }
+}
+
+internal fun shouldReadBatteryTelemetry(expanded: Boolean, screenOn: Boolean, charging: Boolean): Boolean =
+    expanded && screenOn && charging
+
+internal fun shouldQueryChargeTimeRemaining(
+    expanded: Boolean,
+    screenOn: Boolean,
+    charging: Boolean,
+    level: Int,
+    adaptiveEta: Boolean,
+    levelOrPlugChanged: Boolean,
+): Boolean {
+    if (!charging || level >= 100) return false
+    if (expanded && screenOn) return true
+    return adaptiveEta && screenOn && levelOrPlugChanged
+}
+
+internal fun batterySampleIntervalMs(
+    active: Boolean,
+    screenOn: Boolean,
+    charging: Boolean,
+    expanded: Boolean,
+    adaptiveEta: Boolean,
+): Long = when {
+    !active || !screenOn || !charging -> 0L
+    expanded -> 15_000L
+    adaptiveEta -> 60_000L
+    else -> 0L
 }

@@ -73,7 +73,7 @@ fun SentBanner(n: Notice, s: IslandSettings, wideWidth: Dp) {
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(height * 0.42f).scale(pop.value).clip(CircleShape).background(n.tint),
+                Modifier.size(height * 0.42f).graphicsLayer { val k = pop.value; scaleX = k; scaleY = k }.clip(CircleShape).background(n.tint),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(ImageVector.vectorResource(R.drawable.ios_check), null, tint = onAccent(n.tint), modifier = Modifier.size(height * 0.26f))

@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.akira.island.core.MediaInfo
 import androidx.compose.runtime.mutableLongStateOf
@@ -201,6 +202,14 @@ internal fun nextFxDelayMs(fps: Int, vsyncNanos: Long): Long {
     return (stepMs - vsyncMs).coerceAtLeast(0L)
 }
 
+internal fun shouldRunFxClock(
+    subscribers: Int,
+    previewSubscribers: Int,
+    screenOn: Boolean,
+    serviceRunning: Boolean,
+    overlayVisible: Boolean,
+): Boolean = subscribers > 0 && screenOn && (previewSubscribers > 0 || !serviceRunning || overlayVisible)
+
 private object FxClock {
     val time = mutableLongStateOf(0L)
     private var subscribers = 0
@@ -213,10 +222,15 @@ private object FxClock {
     private var calibrationSamples = 0
     private var estimatedVsyncNanos = 16_666_667L
 
+    private fun canRun(): Boolean = shouldRunFxClock(
+        subscribers, previewSubscribers,
+        IslandBus.screenOn.value, IslandBus.serviceRunning.value, IslandBus.overlayVisible.value,
+    )
+
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameNanos: Long) {
             posted = false
-            if (subscribers <= 0 || !IslandBus.screenOn.value) return
+            if (!canRun()) return
             if (lastDelayMs == 0L && lastFrameNanos > 0L) {
                 val delta = frameNanos - lastFrameNanos
                 if (delta in 4_000_000L..25_000_000L) {
@@ -249,6 +263,16 @@ private object FxClock {
                 }
             }
             IslandBus.scope.launch {
+                IslandBus.overlayVisible.collect { vis ->
+                    if (vis) ensurePosted() else if (!canRun()) stopPosting()
+                }
+            }
+            IslandBus.scope.launch {
+                IslandBus.serviceRunning.collect {
+                    if (canRun()) ensurePosted() else stopPosting()
+                }
+            }
+            IslandBus.scope.launch {
                 IslandBus.expanded.collect { exp ->
                     if (exp && posted && lastDelayMs > 0L) rescheduleImmediate()
                 }
@@ -264,7 +288,7 @@ private object FxClock {
     }
 
     private fun ensurePosted() {
-        if (subscribers > 0 && IslandBus.screenOn.value && !posted) {
+        if (canRun() && !posted) {
             posted = true
             lastFrameNanos = 0L
             lastDelayMs = 0L
@@ -323,6 +347,59 @@ fun rememberWallNow(periodMs: Long, active: Boolean = true): Long {
             if (!IslandBus.screenOn.value) IslandBus.screenOn.first { it }
             now = System.currentTimeMillis()
             delay(periodMs)
+        }
+    }
+    return now
+}
+
+internal fun nextMinuteDelayMs(wallMs: Long): Long = (60_000L - Math.floorMod(wallMs, 60_000L)) + 25L
+
+internal fun nextSecondDelayMs(nowMs: Long, anchorMs: Long = 0L, countDown: Boolean = false): Long {
+    val delta = if (countDown) (anchorMs - nowMs).coerceAtLeast(0L) else (nowMs - anchorMs).coerceAtLeast(0L)
+    val mod = delta % 1_000L
+    val rem = if (countDown) (if (mod == 0L) 1_000L else mod) else (1_000L - mod)
+    return rem.coerceAtLeast(16L) + 15L
+}
+
+@Composable
+fun rememberMinuteNow(active: Boolean = true): Long {
+    val wakeRevision by IslandBus.screenWakeRevision.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(active, wakeRevision) {
+        while (active) {
+            if (!IslandBus.screenOn.value) IslandBus.screenOn.first { it }
+            val t = System.currentTimeMillis()
+            now = t
+            delay(nextMinuteDelayMs(t))
+        }
+    }
+    return now
+}
+
+@Composable
+fun rememberAlignedNow(anchorMs: Long, countDown: Boolean, active: Boolean = true): Long {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(anchorMs, countDown, active) {
+        while (active) {
+            if (!IslandBus.screenOn.value) IslandBus.screenOn.first { it }
+            val t = SystemClock.elapsedRealtime()
+            now = t
+            delay(nextSecondDelayMs(t, anchorMs, countDown))
+        }
+    }
+    return now
+}
+
+@Composable
+fun rememberAlignedWallNow(anchorMs: Long, countDown: Boolean, active: Boolean = true): Long {
+    val wakeRevision by IslandBus.screenWakeRevision.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(anchorMs, countDown, active, wakeRevision) {
+        while (active) {
+            if (!IslandBus.screenOn.value) IslandBus.screenOn.first { it }
+            val t = System.currentTimeMillis()
+            now = t
+            delay(nextSecondDelayMs(t, anchorMs, countDown))
         }
     }
     return now
@@ -704,10 +781,8 @@ fun onAccent(accent: Color): Color = if (accent.luminance() > 0.5f) Color(0xFF1B
  */
 @Composable
 fun TurnArrow(turn: Turn, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
+    Spacer(modifier.drawWithCache {
         val k = size.minDimension / 100f
-        fun p(x: Float, y: Float) = Offset(x * k, y * k)
-        // Рисуем «направо», налево — зеркало по горизонтали
         val flip = turn == Turn.LEFT
         fun x(v: Float) = if (flip) 100f - v else v
         val body = Path()
@@ -718,7 +793,6 @@ fun TurnArrow(turn: Turn, color: Color, modifier: Modifier = Modifier) {
                 head.moveTo(30 * k, 40 * k); head.lineTo(50 * k, 18 * k); head.lineTo(70 * k, 40 * k)
             }
             Turn.RIGHT, Turn.LEFT -> {
-                // Как значок поворота в ролике: вверх, скругление и вправо, наконечник — уголком
                 body.moveTo(x(25f) * k, 92 * k); body.lineTo(x(25f) * k, 50 * k)
                 body.quadraticBezierTo(x(25f) * k, 33.3f * k, x(41.7f) * k, 33.3f * k); body.lineTo(x(79f) * k, 33.3f * k)
                 head.moveTo(x(62.5f) * k, 16.7f * k); head.lineTo(x(79f) * k, 33.3f * k); head.lineTo(x(62.5f) * k, 50 * k)
@@ -731,9 +805,11 @@ fun TurnArrow(turn: Turn, color: Color, modifier: Modifier = Modifier) {
             }
         }
         val stroke = Stroke(width = 11.7f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(body, color, style = stroke)
-        drawPath(head, color, style = stroke)
-    }
+        onDrawBehind {
+            drawPath(body, color, style = stroke)
+            drawPath(head, color, style = stroke)
+        }
+    })
 }
 
 

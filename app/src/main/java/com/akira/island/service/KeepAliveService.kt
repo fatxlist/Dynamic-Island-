@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.provider.Settings
 import com.akira.island.core.IslandBus
 import com.akira.island.R
@@ -50,14 +52,16 @@ class KeepAliveService : Service() {
         }
         maintenance?.cancel()
         maintenance = scope.launch {
-            IslandBus.screenOn.collectLatest { screenOn ->
-                if (screenOn) while (SettingsRepo.current.keepAlive && SettingsRepo.current.enabled) {
-                    if (Perms.notifications(this@KeepAliveService) && !NotifListener.isConnected) {
-                        NotifListener.requestReconnect(this@KeepAliveService)
+            combine(IslandBus.screenOn, NotifListener.connectedFlow) { on, conn -> on && !conn }
+                .distinctUntilChanged()
+                .collectLatest { shouldCheck ->
+                    if (shouldCheck) while (SettingsRepo.current.keepAlive && SettingsRepo.current.enabled && !NotifListener.isConnected) {
+                        if (Perms.notifications(this@KeepAliveService)) {
+                            NotifListener.requestReconnect(this@KeepAliveService)
+                        }
+                        delay(60_000)
                     }
-                    delay(60_000)
                 }
-            }
         }
         return START_STICKY
     }

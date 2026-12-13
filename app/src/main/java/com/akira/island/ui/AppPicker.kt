@@ -1,6 +1,8 @@
 package com.akira.island.ui
 
+import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +31,29 @@ import com.akira.island.core.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal object AppPickerCache {
+    @Volatile private var apps: Map<String, String> = emptyMap()
+    @Volatile private var loadedAtMs: Long = 0L
+
+    fun get(context: Context): Map<String, String> {
+        val now = SystemClock.elapsedRealtime()
+        val cached = apps
+        if (cached.isNotEmpty() && now - loadedAtMs in 0L..60_000L) return cached
+        val pm = context.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val fresh = pm.queryIntentActivities(launcher, 0).distinctBy { it.activityInfo.packageName }
+            .associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+        apps = fresh
+        loadedAtMs = now
+        return fresh
+    }
+
+    fun clear() {
+        apps = emptyMap()
+        loadedAtMs = 0L
+    }
+}
+
 @Composable
 internal fun AppPicker(
     title: String,
@@ -43,10 +68,7 @@ internal fun AppPicker(
     var selected by remember { mutableStateOf(initial) }
     LaunchedEffect(Unit) {
         labels = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = pm.queryIntentActivities(launcher, 0).distinctBy { it.activityInfo.packageName }
-                .associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            val apps = AppPickerCache.get(context)
             // Retain existing choices even if the app has no visible launcher activity.
             val missing = (initial - apps.keys).associateWith { it }
             (apps + missing).entries.sortedBy { it.value.lowercase() }.associate { it.toPair() }

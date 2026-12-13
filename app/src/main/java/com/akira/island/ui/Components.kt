@@ -502,9 +502,10 @@ fun IconAction(icon: ImageVector, description: String, onClick: () -> Unit) {
 @Composable
 private fun SliderValue(label: String, reserveLabel: String? = null, modifier: Modifier = Modifier) {
     val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
-    val minWidth = if (reserveLabel == null) 0.dp else {
-        val measurer = rememberTextMeasurer()
-        with(LocalDensity.current) { measurer.measure(reserveLabel, style, maxLines = 1).size.width.toDp() }
+    val density = LocalDensity.current
+    val measurer = if (reserveLabel != null) rememberTextMeasurer() else null
+    val minWidth = if (reserveLabel == null || measurer == null) 0.dp else remember(reserveLabel, style, density, measurer) {
+        with(density) { measurer.measure(reserveLabel, style, maxLines = 1).size.width.toDp() }
     }
     Box(modifier.background(Ui.ValueBg, RoundedCornerShape(8.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
         contentAlignment = Alignment.CenterEnd) {
@@ -712,6 +713,13 @@ fun <T> ChoiceDialog(
     )
 }
 
-internal fun formatDp(value: Float): String = java.text.NumberFormat.getNumberInstance(com.akira.island.core.Lang.locale).apply {
-    maximumFractionDigits = 1
-}.format(value)
+private val dpNumberFormat = ThreadLocal<Pair<java.util.Locale, java.text.NumberFormat>>()
+
+internal fun formatDp(value: Float): String {
+    val locale = com.akira.island.core.Lang.locale
+    val cached = dpNumberFormat.get()
+    val fmt = if (cached != null && cached.first == locale) cached.second
+    else java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }
+        .also { dpNumberFormat.set(locale to it) }
+    return fmt.format(value)
+}

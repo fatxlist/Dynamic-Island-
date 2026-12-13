@@ -205,7 +205,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
                     baseWidth = baseW,
                 )
             } else if (s.idleClockBattery) {
-                val now = rememberWallNow(1000)
+                val now = rememberMinuteNow()
                 val context = LocalContext.current
                 val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
                 val timeText = remember(now / 60_000L, timeFormat) { timeFormat.format(Date(now)) }
@@ -247,7 +247,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         is Act.MediaA -> MediaCompact(act.m, s)
 
         is Act.TimerA -> {
-            val now = rememberNow(250, active = !act.t.paused && !act.t.ringing)
+            val now = rememberAlignedNow(act.t.endAt, countDown = true, active = !act.t.paused && !act.t.ringing)
             if (act.t.ringing) {
                 val bellClock = rememberFxClock(!s.reduceEffects && s.fxShake)
                 CompactRow(h, gap, side * 1.4f,
@@ -272,7 +272,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         }
 
         is Act.StopwatchA -> {
-            val now = rememberNow(250, active = act.w.running)
+            val now = rememberAlignedNow((act.w.startedAt ?: 0L) - act.w.accumulated, countDown = false, active = act.w.running)
             CompactRow(h, gap, side * 1.4f,
                 left = { Icon(act.w.statusIcon, if (act.w.running) tr("Секундомер", "Stopwatch") else tr("Пауза", "Paused"), tint = Tints.Orange, modifier = Modifier.size(icon)) },
                 right = { TimeText(formatDuration(act.w.elapsed(now)), Tints.Orange, 18, FontWeight.Bold.island) },
@@ -281,7 +281,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         }
 
         is Act.ChronoA -> {
-            val now = rememberWallNow(1_000, active = act.c.pausedMs == null)
+            val now = rememberAlignedWallNow(act.c.base, countDown = act.c.countDown, active = act.c.pausedMs == null)
             // Запись экрана — красная, как на iPhone; таймеры и секундомеры Часов — оранжевые
             val recording = act.c.isRecording
             val tint = if (recording) Tints.Red else Tints.Orange
@@ -303,7 +303,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         is Act.CallA -> if (act.c.incoming) {
             IncomingCall(act.c, s, wideWidth)
         } else {
-            val now = rememberWallNow(500)
+            val now = rememberAlignedWallNow(act.c.base, countDown = false)
             CompactRow(h, gap, side * 2f,
                 left = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -578,7 +578,9 @@ private fun WideNotice(n: Notice, s: IslandSettings, wideWidth: Dp) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Icon(n.icon, null, tint = n.tint, modifier = Modifier.size(height * 0.355f).scale(pop.value))
+            Icon(n.icon, null, tint = n.tint, modifier = Modifier.size(height * 0.355f).graphicsLayer {
+                val k = pop.value; scaleX = k; scaleY = k
+            })
             Spacer(Modifier.width(9.dp))
             // «Не беспокоить», «Режим полёта» не влезают до камеры — шрифт чуть меньше, а не многоточие
             FitText(n.title, Color.White, 17.sp, 13.sp, FontWeight.SemiBold.island, Modifier.weight(1f, fill = false))
@@ -1248,7 +1250,7 @@ private fun LiveBanner(n: Notice, l: LiveInfo, s: IslandSettings, wideWidth: Dp)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.scale(pop.value)) { LiveGlyph(l, height * 0.39f, tint) }
+            Box(Modifier.graphicsLayer { val k = pop.value; scaleX = k; scaleY = k }) { LiveGlyph(l, height * 0.39f, tint) }
             Spacer(Modifier.width(10.dp))
             Text(
                 l.distance ?: l.title, color = Color.White, fontSize = if (l.distance != null) 19.sp else 16.sp,

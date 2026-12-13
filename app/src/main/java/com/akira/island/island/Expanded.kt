@@ -36,6 +36,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -94,6 +96,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -151,12 +154,28 @@ import java.util.Date
 private val Dim = Color.White.copy(alpha = 0.55f)
 
 @Composable
-fun ExpandedContent(act: Act, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo, width: Dp, sideCamera: Boolean = false) {
-    IslandTextTheme(s) { ExpandedContentBody(act, s, lyrics, battery, width, sideCamera) }
+fun ExpandedContent(
+    act: Act,
+    s: IslandSettings,
+    lyrics: Lyrics?,
+    battery: BatteryInfo,
+    width: Dp,
+    sideCamera: Boolean = false,
+    liveLyrics: Boolean = false,
+) {
+    IslandTextTheme(s) { ExpandedContentBody(act, s, lyrics, battery, width, sideCamera, liveLyrics) }
 }
 
 @Composable
-private fun ExpandedContentBody(act: Act, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo, width: Dp, sideCamera: Boolean) {
+private fun ExpandedContentBody(
+    act: Act,
+    s: IslandSettings,
+    lyrics: Lyrics?,
+    battery: BatteryInfo,
+    width: Dp,
+    sideCamera: Boolean,
+    liveLyrics: Boolean,
+) {
     // Фонарик, как в iOS 18, — не широкая плашка, а высокая карточка с лучом
     if (act is Act.TorchA) {
         TorchCard(act.t, s)
@@ -169,7 +188,7 @@ private fun ExpandedContentBody(act: Act, s: IslandSettings, lyrics: Lyrics?, ba
         Scaled(s.contentScale) {
             when (act) {
                 is Act.HotspotA -> HotspotDetails(act.status)
-                is Act.MediaA -> MediaExpanded(act.m, s, lyrics, battery)
+                is Act.MediaA -> MediaExpanded(act.m, s, lyrics, battery, liveLyrics)
                 is Act.TimerA -> TimerExpanded(act.t, s)
                 is Act.StopwatchA -> StopwatchExpanded(act.w)
                 is Act.TorchA -> Unit
@@ -271,7 +290,7 @@ private fun ago(ms: Long): String {
  * заливается белым по мере пения; время по краям тонкой полосы и три кнопки посередине.
  */
 @Composable
-private fun MediaExpanded(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo) {
+private fun MediaExpanded(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo, liveLyrics: Boolean = false) {
     val context = LocalContext.current
     val secondaryText = if (s.playerGradient) Color.White.copy(alpha = 0.80f) else Tints.Gray
     Column {
@@ -307,17 +326,22 @@ private fun MediaExpanded(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, batt
             }
         }
 
-        MediaTimeline(m, s, lyrics, secondaryText)
+        MediaTimeline(m, s, lyrics, secondaryText, liveLyrics)
         MediaControls(m, s.playerGradient)
     }
 }
 
+internal fun nextLyricDelayMs(posMs: Long, nextLineMs: Long, speed: Float): Long =
+    (((nextLineMs - posMs).coerceAtLeast(0L)) / speed.coerceAtLeast(0.1f)).toLong().coerceAtLeast(16L) + 12L
+
+internal fun seekBarStepMs(durationMs: Long, reduceEffects: Boolean): Long =
+    if (reduceEffects) 1_000L else (durationMs / 400L).coerceIn(250L, 1_000L)
+
 /** Only the lyric/timeline subtree ticks; artwork, title and playback controls stay outside it. */
 @Composable
-private fun MediaTimeline(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, secondaryText: Color) {
-    val clock = rememberNowState(if (s.reduceEffects) 1_000 else 100, active = m.playing)
-    MediaLyrics(m, s, lyrics, clock)
-    if (m.durationMs > 0) MediaSeek(m, clock, secondaryText, s)
+private fun MediaTimeline(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, secondaryText: Color, liveLyrics: Boolean) {
+    MediaLyrics(m, s, lyrics, liveLyrics)
+    if (m.durationMs > 0) MediaSeek(m, secondaryText, s)
 }
 
 internal fun visibleLyricsStatus(
@@ -334,13 +358,14 @@ internal fun visibleLyricsStatus(
 }
 
 @Composable
-private fun MediaLyrics(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, clock: State<Long>) {
-    val lines = lyrics?.takeIf { it.key == m.key && s.lyricsEnabled && it.lines.isNotEmpty() }
+private fun MediaLyrics(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, liveLyrics: Boolean) {
+    val activeLyrics = if (liveLyrics) IslandBus.lyrics.collectAsState().value else lyrics
+    val lines = activeLyrics?.takeIf { it.key == m.key && s.lyricsEnabled && it.lines.isNotEmpty() }
     val status by IslandBus.lyricsStatus.collectAsState()
     if (lines != null) {
         Spacer(Modifier.height(14.dp))
         val livePositionProvider = remember(m) { { m.positionAt(SystemClock.elapsedRealtime()) } }
-        KaraokeLine(lines, clock, livePositionProvider, s, m.playing, m.durationMs, m)
+        KaraokeLine(lines, livePositionProvider, s, m.playing, m.durationMs, m)
     } else {
         when (visibleLyricsStatus(m.key, s, status)) {
             LyricsStatus.LOADING -> {
@@ -357,17 +382,37 @@ private fun MediaLyrics(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, clock:
 }
 
 @Composable
-private fun MediaSeek(m: MediaInfo, clock: State<Long>, secondaryText: Color, s: IslandSettings) {
+private fun MediaSeek(m: MediaInfo, secondaryText: Color, s: IslandSettings) {
     val waves = s.playerStyle == PlayerStyle.WAVES
     val waveTime = rememberFxClock(waves && m.playing && !s.reduceEffects)
-    val pos = m.positionAt(rememberNow(1_000, active = m.playing))
+    val secondNow = remember(m) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(m) {
+        if (!m.playing) return@LaunchedEffect
+        while (true) {
+            if (!IslandBus.screenOn.value) IslandBus.screenOn.first { it }
+            val now = SystemClock.elapsedRealtime()
+            secondNow.longValue = now
+            val curPos = m.positionAt(now)
+            val rem = ((1_000L - curPos % 1_000L) / m.speed.coerceAtLeast(0.1f)).toLong().coerceAtLeast(16L) + 15L
+            delay(rem)
+        }
+    }
+    val barClock = if (waves && m.playing && !s.reduceEffects) null
+        else rememberNowState(seekBarStepMs(m.durationMs, s.reduceEffects), active = m.playing)
+    val pos = m.positionAt(secondNow.longValue)
     // Время по краям полосы, как на iPhone и в ролике
     Spacer(Modifier.height(14.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(formatDuration(pos), color = secondaryText, fontSize = 11.sp, style = Digits.copy(fontWeight = FontWeight.Normal.island),
             maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 34.dp))
         SeekBar(
-            fraction = { m.positionAt(clock.value).toFloat() / m.durationMs },
+            fraction = {
+                if (barClock != null) m.positionAt(barClock.value).toFloat() / m.durationMs
+                else {
+                    waveTime.value
+                    m.positionAt(SystemClock.elapsedRealtime()).toFloat() / m.durationMs
+                }
+            },
             accessibleFraction = (pos.toFloat() / m.durationMs).coerceIn(0f, 1f),
             color = if (waves) androidx.compose.ui.graphics.lerp(m.accent, Color.White, 0.4f) else Color.White,
             enabled = m.canSeek,
@@ -448,7 +493,7 @@ private fun MediaControls(media: MediaInfo, gradient: Boolean) {
 @Composable
 private fun CallExpanded(c: CallInfo) {
     val context = LocalContext.current
-    val now = rememberWallNow(500)
+    val now = rememberAlignedWallNow(c.base, countDown = false)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(50.dp).clip(CircleShape).background(Color(0xFF3A3A3C)), contentAlignment = Alignment.Center) {
             if (c.avatar != null) {
@@ -475,7 +520,6 @@ private fun CallExpanded(c: CallInfo) {
 @Composable
 private fun KaraokeLine(
     lyrics: Lyrics,
-    clock: State<Long>,
     livePositionProvider: () -> Long,
     s: IslandSettings,
     playing: Boolean,
@@ -490,7 +534,23 @@ private fun KaraokeLine(
             modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState()))
         return
     }
-    val index by remember(lyrics, media, clock) { derivedStateOf { lyrics.indexAt(media.positionAt(clock.value)) } }
+    val lyricNow = remember(lyrics.key, media) {
+        mutableLongStateOf(if (playing) SystemClock.elapsedRealtime() else media.positionTime)
+    }
+    LaunchedEffect(lyrics, media, playing) {
+        if (!playing) return@LaunchedEffect
+        while (true) {
+            if (!IslandBus.screenOn.value) IslandBus.screenOn.first { it }
+            val now = SystemClock.elapsedRealtime()
+            lyricNow.longValue = now
+            val pos = media.positionAt(now)
+            val idx = lyrics.indexAt(pos)
+            val nextTime = lyrics.lines.getOrNull(idx + 1)?.timeMs ?: break
+            delay(nextLyricDelayMs(pos, nextTime, media.speed))
+        }
+    }
+    val index by remember(lyrics, media, lyricNow) { derivedStateOf { lyrics.indexAt(media.positionAt(lyricNow.longValue)) } }
+    val coarseClock = rememberNowState(250L, active = playing && s.lyricsScroll && s.reduceEffects)
     val text = lyrics.lines.getOrNull(index)?.text?.ifBlank { null } ?: "• • •"
     AnimatedContent(
         // Snapshot the outgoing text too: a new track can have the same line index.
@@ -512,7 +572,7 @@ private fun KaraokeLine(
             val end = if (line.second < 0) start else lyrics.lines.getOrNull(line.second + 1)?.timeMs ?: durationMs
             start to end
         }
-        SmoothKaraokeText(line.third, livePositionProvider, clock, interval.first, interval.second, playing,
+        SmoothKaraokeText(line.third, livePositionProvider, coarseClock, interval.first, interval.second, playing,
             current = line.first == lyrics.key && line.second == index, settings = s)
     }
 }
@@ -581,7 +641,7 @@ private fun SeekBar(
 /** Таймер как на iPhone: слева оранжевая «пауза» и серый крестик, справа «Таймер» и крупное время. */
 @Composable
 private fun TimerExpanded(t: TimerState, s: IslandSettings) {
-    val now = rememberNow(1_000, active = t.pausedLeft == null && !t.ringing)
+    val now = rememberAlignedNow(t.endAt, countDown = true, active = t.pausedLeft == null && !t.ringing)
     if (t.ringing) {
         val bellClock = rememberFxClock(!s.reduceEffects && s.fxShake)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -792,7 +852,7 @@ private fun ChronoExpanded(c: ChronoInfo, s: IslandSettings) {
         ClockChrono(c)
         return
     }
-    val now = rememberWallNow(1_000, active = c.pausedMs == null)
+    val now = rememberAlignedWallNow(c.base, countDown = c.countDown, active = c.pausedMs == null)
     Row(Modifier.clickable { Controls.openApp(context, c.pkg) }, verticalAlignment = Alignment.CenterVertically) {
         AppIcon(c.icon, 46.dp, Ios.timer, Tints.Orange)
         Spacer(Modifier.width(14.dp))
@@ -812,7 +872,8 @@ private fun ChronoExpanded(c: ChronoInfo, s: IslandSettings) {
 private fun ClockChrono(c: ChronoInfo) {
     val context = LocalContext.current
     val paused = c.pausedMs != null
-    val now = rememberWallNow(if (c.countDown) 250 else 100, active = !paused)
+    val now = if (c.countDown) rememberAlignedWallNow(c.base, countDown = true, active = !paused)
+        else rememberWallNow(100, active = !paused)
     val value = c.elapsed(now)
     val color = if (c.countDown && !paused && value <= 10_000) Tints.Red else Tints.Orange
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -945,7 +1006,7 @@ private fun IdleExpanded(s: IslandSettings, battery: BatteryInfo) {
     val fullBattery = if (LocalIslandPreview.current) battery else liveBattery
     val extras by com.akira.island.data.ExtrasRepo.state.collectAsState()
     val locked by IslandBus.locked.collectAsState()
-    val now = rememberWallNow(1000)
+    val now = rememberMinuteNow()
     val minute = now / 60_000L
     val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
     val time = remember(minute, timeFormat) { timeFormat.format(Date(now)) }

@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
+import com.akira.island.service.NotificationParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -30,12 +30,10 @@ internal fun rememberAppShortcut(pkg: String): ShortcutVisual {
     var visual by remember(context, pkg) { mutableStateOf(ShortcutVisual(pkg)) }
     LaunchedEffect(context, pkg) {
         visual = withContext(Dispatchers.IO) {
-            runCatching {
-                val pm = context.packageManager
-                val info = pm.getApplicationInfo(pkg, 0)
-                ShortcutVisual(pm.getApplicationLabel(info).toString(),
-                    runCatching { pm.getApplicationIcon(info).toBitmap(96, 96).asImageBitmap() }.getOrNull())
-            }.getOrDefault(ShortcutVisual(pkg))
+            ShortcutVisual(
+                NotificationParser.appLabel(context, pkg),
+                NotificationParser.icon(context, pkg),
+            )
         }
     }
     return visual

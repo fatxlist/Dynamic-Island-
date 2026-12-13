@@ -79,12 +79,29 @@ class MediaMonitor(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val bound = ArrayList<Pair<MediaController, MediaController.Callback>>()
+    private class BoundSession(
+        val controller: MediaController,
+        val callback: MediaController.Callback,
+        var metadata: MediaMetadata? = null,
+        var state: PlaybackState? = null,
+    )
+
+    private val bound = LinkedHashMap<MediaSession.Token, BoundSession>()
     private var current: MediaController? = null
     private var started = false
     private val notificationSessions = LinkedHashMap<String, MediaController>()
     private val spotifyNotices = LinkedHashMap<String, SpotifyNotice>()
     private val excludedCaptures = LinkedHashMap<String, String>()
+    private val trackedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun tracksNotificationKey(key: String): Boolean = key in trackedKeys
+
+    private fun syncTrackedKeys() {
+        trackedKeys.clear()
+        trackedKeys.addAll(notificationSessions.keys)
+        trackedKeys.addAll(spotifyNotices.keys)
+        trackedKeys.addAll(excludedCaptures.keys)
+    }
     private var lyricsRequest: String? = null
     private var lyricsRetriedRequest: String? = null
     private val artworkRequests = Channel<ArtworkRequest>(Channel.CONFLATED)
@@ -116,7 +133,7 @@ class MediaMonitor(private val context: Context) {
         scope.launch {
             IslandBus.screenOn.collect { on ->
                 if (on) {
-                    rescan()
+                    rescan(syncAll = true)
                     val m = IslandBus.media.value
                     if (m != null && SettingsRepo.current.lyricsEnabled && lyricsJob?.isActive != true && IslandBus.lyrics.value?.synced != true) loadLyrics(m)
                 }
@@ -146,6 +163,7 @@ class MediaMonitor(private val context: Context) {
         notificationSessions.clear()
         spotifyNotices.clear()
         excludedCaptures.clear()
+        trackedKeys.clear()
         runCatching { manager?.removeOnActiveSessionsChangedListener(sessionsListener) }
         unbindAll()
         requestedArtwork = null
@@ -163,7 +181,9 @@ class MediaMonitor(private val context: Context) {
         if (excludedCapture) {
             spotifyNotices.remove(sbn.key)
             val changed = excludedCaptures.put(sbn.key, sbn.packageName) != sbn.packageName
-            if (notificationSessions.remove(sbn.key) != null || changed) rescan()
+            val removedSession = notificationSessions.remove(sbn.key) != null
+            syncTrackedKeys()
+            if (removedSession || changed) rescan()
             return
         }
         val wasExcluded = excludedCaptures.remove(sbn.key) != null
@@ -172,79 +192,116 @@ class MediaMonitor(private val context: Context) {
         if (sbn.packageName == SPOTIFY_PACKAGE) updateSpotifyNotice(sbn, token)
         if (token != null) {
             if (notificationSessions[sbn.key]?.sessionToken == token) {
-                // Some players update progress/artwork notifications every second. Reuse the
-                // controller and callbacks; a refresh also covers players that miss callbacks.
-                if (bound.any { it.first.sessionToken == token }) refresh() else rescan()
+                syncTrackedKeys()
+                val session = bound[token]
+                if (session != null) {
+                    session.state = runCatching { session.controller.playbackState }.getOrNull()
+                    val notifTitle = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+                    val cachedTitle = session.metadata?.trackMetadata()?.title
+                    if (session.metadata == null || (!notifTitle.isNullOrEmpty() && notifTitle != cachedTitle)) {
+                        session.metadata = runCatching { session.controller.metadata }.getOrNull()
+                    }
+                    refresh()
+                } else {
+                    rescan()
+                }
                 return
             }
             runCatching { MediaController(context, token) }.getOrNull()?.let { notificationSessions[sbn.key] = it }
+            syncTrackedKeys()
             rescan()
-        } else if (wasExcluded) rescan()
-        else if (sbn.packageName == SPOTIFY_PACKAGE) refresh()
+        } else {
+            syncTrackedKeys()
+            if (wasExcluded) rescan()
+            else if (sbn.packageName == SPOTIFY_PACKAGE) refresh()
+        }
     }
 
     fun onNotificationRemoved(key: String) {
         val hadSpotifyAction = spotifyNotices.remove(key) != null
         val wasExcluded = excludedCaptures.remove(key) != null
-        if (notificationSessions.remove(key) != null || wasExcluded) rescan()
+        val hadSession = notificationSessions.remove(key) != null
+        syncTrackedKeys()
+        if (hadSession || wasExcluded) rescan()
         else if (hadSpotifyAction) refresh()
     }
 
-    private fun rescan() {
+    private fun rescan(syncAll: Boolean = false) {
         if (!started) return
         val listed = runCatching { manager?.getActiveSessions(component).orEmpty() }.getOrDefault(emptyList())
-        bind((listed + notificationSessions.values).distinctBy { it.sessionToken })
+        bind((listed + notificationSessions.values).distinctBy { it.sessionToken }, syncAll = syncAll)
     }
 
-    private fun bind(list: List<MediaController>) {
-        val previous = bound.associateBy { it.first.sessionToken }.toMutableMap()
-        val next = ArrayList<Pair<MediaController, MediaController.Callback>>()
+    private fun bind(list: List<MediaController>, syncAll: Boolean = false) {
+        val previous = LinkedHashMap(bound)
+        val next = LinkedHashMap<MediaSession.Token, BoundSession>()
         list.distinctBy { it.sessionToken }.forEach { c ->
             val existing = previous.remove(c.sessionToken)
             if (existing != null) {
-                next += existing
+                if (syncAll) {
+                    existing.state = runCatching { existing.controller.playbackState }.getOrNull()
+                    existing.metadata = runCatching { existing.controller.metadata }.getOrNull()
+                }
+                next[c.sessionToken] = existing
                 return@forEach
             }
+            var sessionRef: BoundSession? = null
             val cb = object : MediaController.Callback() {
-                override fun onPlaybackStateChanged(state: PlaybackState?) = refresh()
-                override fun onMetadataChanged(metadata: MediaMetadata?) = refresh()
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    sessionRef?.state = state
+                    refresh()
+                }
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    sessionRef?.metadata = metadata
+                    refresh()
+                }
                 override fun onSessionDestroyed() {
                     notificationSessions.entries.removeAll { it.value.sessionToken == c.sessionToken }
                     spotifyNotices.entries.removeAll { it.value.session == c.sessionToken }
-                    val remaining = bound.map { it.first }.filter { it.sessionToken != c.sessionToken }
+                    syncTrackedKeys()
+                    val remaining = bound.values.map { it.controller }.filter { it.sessionToken != c.sessionToken }
                     bind(remaining)
                 }
             }
-            if (runCatching { c.registerCallback(cb, handler) }.isSuccess) next += c to cb
+            if (runCatching { c.registerCallback(cb, handler) }.isSuccess) {
+                val created = BoundSession(
+                    c, cb,
+                    metadata = runCatching { c.metadata }.getOrNull(),
+                    state = runCatching { c.playbackState }.getOrNull(),
+                )
+                sessionRef = created
+                next[c.sessionToken] = created
+            }
         }
-        previous.values.forEach { (controller, callback) -> runCatching { controller.unregisterCallback(callback) } }
+        previous.values.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
         bound.clear()
-        bound.addAll(next)
+        bound.putAll(next)
         refresh()
     }
 
     private fun unbindAll() {
-        bound.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
+        bound.values.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
         bound.clear()
     }
 
-    private fun isPlaying(c: MediaController): Boolean {
-        val st = c.playbackState?.state
+    private fun isPlaying(s: BoundSession): Boolean {
+        val st = s.state?.state
         return st == PlaybackState.STATE_PLAYING || isPlaybackLoading(st)
     }
 
     private fun refresh(metadataGraceExpired: Boolean = false) {
         val recordingPackages = IslandBus.chrono.value.values.asSequence().filter { it.isRecording }.map { it.pkg }.toSet()
         val settings = SettingsRepo.current
-        val controllers = bound.map { it.first }.filter {
-            it.packageName !in recordingPackages && it.packageName !in excludedCaptures.values &&
-                (!settings.mediaOnlySelectedApps || it.packageName in settings.mediaAllowedApps)
+        val sessions = bound.values.filter {
+            it.controller.packageName !in recordingPackages && it.controller.packageName !in excludedCaptures.values &&
+                (!settings.mediaOnlySelectedApps || it.controller.packageName in settings.mediaAllowedApps)
         }
-        val previous = current?.let { cur -> controllers.firstOrNull { it.sessionToken == cur.sessionToken } }
-        val chosen = previous?.takeIf(::isPlaying)
-            ?: controllers.firstOrNull { isPlaying(it) }
+        val previous = current?.let { cur -> sessions.firstOrNull { it.controller.sessionToken == cur.sessionToken } }
+        val chosenSession = previous?.takeIf(::isPlaying)
+            ?: sessions.firstOrNull { isPlaying(it) }
             ?: previous
-            ?: controllers.firstOrNull { it.metadata != null }
+            ?: sessions.firstOrNull { it.metadata != null }
+        val chosen = chosenSession?.controller
         val sameSession = chosen != null && current?.sessionToken == chosen.sessionToken
         if (!sameSession) {
             missingMetadataJob?.cancel()
@@ -256,7 +313,7 @@ class MediaMonitor(private val context: Context) {
         current = chosen
         Controls.mediaController = chosen
 
-        val meta = chosen?.metadata
+        val meta = chosenSession?.metadata
         val track = meta?.trackMetadata()
         if (chosen == null || meta == null || track == null) {
             if (sameSession && !metadataGraceExpired && IslandBus.media.value != null) {
@@ -272,7 +329,7 @@ class MediaMonitor(private val context: Context) {
 
         missingMetadataJob?.cancel()
         val (title, artist, album, duration) = track
-        val state = chosen.playbackState
+        val state = chosenSession.state
         val loading = isPlaybackLoading(state?.state)
         val playing = state?.state == PlaybackState.STATE_PLAYING
         val key = track.key(chosen.packageName)
@@ -481,6 +538,7 @@ class MediaMonitor(private val context: Context) {
                         val scale = 300f / maxOf(readable.width, readable.height)
                         readable.scale((readable.width * scale).toInt().coerceAtLeast(1), (readable.height * scale).toInt().coerceAtLeast(1))
                     } else readable
+                    if (readable !== art && readable !== small) readable.recycle()
                     val palette = Palette.from(small).maximumColorCount(16).generate()
                     val rgb = palette.getVibrantColor(palette.getLightVibrantColor(palette.getDominantColor(0xFFC6C3F7.toInt())))
                     val secondary = sequenceOf(palette.mutedSwatch, palette.darkVibrantSwatch, palette.dominantSwatch)

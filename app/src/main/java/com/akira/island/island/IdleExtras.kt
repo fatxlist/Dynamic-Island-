@@ -1,9 +1,13 @@
 package com.akira.island.island
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
@@ -45,18 +49,22 @@ fun IdleExtras(s: IslandSettings) {
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        if (extras.analogClock && !extras.briefEnabled) AnalogClock(rememberWallNow(1000), Modifier.fillMaxWidth().height(110.dp))
+        if (extras.analogClock && !extras.briefEnabled) AnalogClock(rememberMinuteNow(), Modifier.fillMaxWidth().height(110.dp))
         if (extras.steps && !locked && !extras.briefEnabled) Text(tr("Шаги сегодня", "Steps today") + ": " + (steps?.toString() ?: "…"), color = Color.White, fontSize = 14.sp)
         if (extras.controls && !locked) {
             val audio = remember { context.getSystemService(AudioManager::class.java) }
             val maximum = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
             var volume by remember { mutableFloatStateOf((audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat()) }
             var changingVolume by remember { mutableStateOf(false) }
-            LaunchedEffect(audio) {
-                while (true) {
-                    if (!changingVolume) volume = runCatching { audio?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: volume }.getOrDefault(volume)
-                    kotlinx.coroutines.delay(1000)
+            DisposableEffect(context, audio) {
+                if (!changingVolume) volume = runCatching { audio?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: volume }.getOrDefault(volume)
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, intent: Intent) {
+                        if (!changingVolume) volume = runCatching { audio?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: volume }.getOrDefault(volume)
+                    }
                 }
+                ContextCompat.registerReceiver(context, receiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED)
+                onDispose { runCatching { context.unregisterReceiver(receiver) } }
             }
             Text(tr("Громкость мультимедиа", "Media volume"), color = Color.White, fontSize = 13.sp)
             Slider(volume.coerceIn(0f, maximum.toFloat()), onValueChange = { v ->

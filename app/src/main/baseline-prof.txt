@@ -31,3 +31,11 @@ Lcom/akira/island/island/AmbientGlowShader*;
 Lcom/akira/island/island/VinylArtKt*;
 Lcom/akira/island/island/VinylDiscCache*;
 Lcom/akira/island/island/SmoothKaraokeTextKt*;
+Lcom/akira/island/service/SystemEvents*;
+HSPLcom/akira/island/service/SystemEvents*;->**(**)**
+Lcom/akira/island/island/OutsideShadowShader*;
+Lcom/akira/island/island/PlayerGradientKt*;
+Lcom/akira/island/island/IslandSurfaceKt*;
+Lcom/akira/island/core/Lang*;
+HSPLcom/akira/island/core/Lang*;->**(**)**
+Lcom/akira/island/data/SettingsKt*;

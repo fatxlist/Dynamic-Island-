@@ -12,6 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -38,26 +39,61 @@ import kotlin.math.sqrt
 internal val LocalGlassTilt = staticCompositionLocalOf<GlassTilt?> { null }
 
 /** A translucent surface must not expose Android's rectangular shadow occluder. */
-internal fun Modifier.outsideSurfaceShadow(shape: Shape, elevation: Dp): Modifier = drawWithCache {
-    val outline = shape.createOutline(size, layoutDirection, this)
-    val path = when (outline) {
-        is Outline.Generic -> outline.path
-        is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
-        is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+internal fun Modifier.outsideSurfaceShadow(shape: Shape, elevation: Dp): Modifier = composed {
+    val shadowShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) try { OutsideShadowShader() } catch (_: IllegalArgumentException) { null }
+        else null
     }
-    val radius = elevation.toPx().coerceAtLeast(0f)
-    // Wide, faint strokes blend into a stronger contact shadow. All resources are cached.
-    val alpha = floatArrayOf(0.006f, 0.009f, 0.012f, 0.018f, 0.026f, 0.038f, 0.052f, 0.064f)
-    val strokes = Array(alpha.size) { Stroke(width = radius * 2f * (1f - it / alpha.size.toFloat())) }
-    onDrawWithContent {
-        if (radius > 0f && size.width > 0f && size.height > 0f) {
-            clipPath(path, clipOp = ClipOp.Difference) {
-                translate(top = radius * 0.25f) {
-                    for (i in strokes.indices) drawOutline(outline, Color.Black, alpha = alpha[i], style = strokes[i])
+    drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val radius = elevation.toPx().coerceAtLeast(0f)
+        val originAligned = when (outline) {
+            is Outline.Rounded -> outline.roundRect.let {
+                it.left == 0f && it.top == 0f && it.right == size.width && it.bottom == size.height
+            }
+            is Outline.Rectangle -> outline.rect.let {
+                it.left == 0f && it.top == 0f && it.right == size.width && it.bottom == size.height
+            }
+            is Outline.Generic -> false
+        }
+        val path = when (outline) {
+            is Outline.Generic -> outline.path
+            is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+            is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+        }
+        val alpha = floatArrayOf(0.012f, 0.030f, 0.062f, 0.105f)
+        val strokes = Array(alpha.size) { Stroke(width = radius * 2f * (1f - it / alpha.size.toFloat())) }
+        if (Build.VERSION.SDK_INT >= 33 && shadowShader != null && originAligned) {
+            val yOff = radius * 0.25f
+            shadowShader.configure(size, outline, radius, yOff)
+            val padTop = radius * 0.75f
+            val shadowTopLeft = Offset(-radius, -padTop)
+            val shadowSize = Size(size.width + 2f * radius, size.height + radius + yOff + padTop)
+            return@drawWithCache onDrawWithContent {
+                if (radius > 0f && size.width > 0f && size.height > 0f) {
+                    if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        drawRect(shadowShader, topLeft = shadowTopLeft, size = shadowSize)
+                    } else {
+                        clipPath(path, clipOp = ClipOp.Difference) {
+                            translate(top = yOff) {
+                                for (i in strokes.indices) drawOutline(outline, Color.Black, alpha = alpha[i], style = strokes[i])
+                            }
+                        }
+                    }
                 }
+                drawContent()
             }
         }
-        drawContent()
+        onDrawWithContent {
+            if (radius > 0f && size.width > 0f && size.height > 0f) {
+                clipPath(path, clipOp = ClipOp.Difference) {
+                    translate(top = radius * 0.25f) {
+                        for (i in strokes.indices) drawOutline(outline, Color.Black, alpha = alpha[i], style = strokes[i])
+                    }
+                }
+            }
+            drawContent()
+        }
     }
 }
 
@@ -221,6 +257,16 @@ internal class GlassLensShader : ShaderBrush() {
         lens.setFloatUniform("tint", base.red, base.green, base.blue, base.alpha * density)
         lens.setFloatUniform("bevel", bevel)
         lens.setFloatUniform("edgeWidth", lip)
+        val alpha = base.alpha * density
+        val reflection = 0.00610723f
+        val bodyMul = alpha * (1f - reflection)
+        lens.setFloatUniform(
+            "interior",
+            base.red * bodyMul + 0.00550f,
+            base.green * bodyMul + 0.00574f,
+            base.blue * bodyMul + 0.00592f,
+            alpha + (1f - alpha) * reflection,
+        )
     }
 
     fun update(optics: GlassOptics) {
@@ -240,6 +286,7 @@ internal class GlassLensShader : ShaderBrush() {
             uniform float edgeWidth;
             uniform float3 lightVector;
             uniform float4 sweep;
+            uniform float4 interior;
             half4 main(float2 xy) {
                 float2 p = xy - bounds * 0.5;
                 float radius = p.x < 0.0 ? (p.y < 0.0 ? corners.x : corners.w)
@@ -248,6 +295,8 @@ internal class GlassLensShader : ShaderBrush() {
                 float2 corner = max(q, 0.0);
                 float cornerLength = length(corner);
                 float distance = cornerLength + min(max(q.x, q.y), 0.0) - radius;
+                float depth = -distance;
+                if (depth >= bevel && depth >= edgeWidth) return half4(interior);
                 float2 edgeNormal = cornerLength > 0.001 ? corner / cornerLength
                     : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
                 edgeNormal *= float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
@@ -278,6 +327,52 @@ internal class GlassLensShader : ShaderBrush() {
                 float3 rgb = tint.rgb * tint.a * (1.0 - reflection) * (1.0 - shadow)
                     + clamp(shine, 0.0, 1.0) * reflection;
                 return half4(rgb, alpha);
+            }
+        """
+    }
+}
+
+@RequiresApi(33)
+internal class OutsideShadowShader : ShaderBrush() {
+    private val shadow = RuntimeShader(SOURCE)
+    override fun createShader(size: Size): Shader = shadow
+
+    fun configure(size: Size, outline: Outline, radius: Float, yOffset: Float) {
+        shadow.setFloatUniform("bounds", size.width, size.height)
+        val maxR = minOf(size.width, size.height) * 0.5f
+        val r = (outline as? Outline.Rounded)?.roundRect
+        shadow.setFloatUniform(
+            "corners",
+            (r?.topLeftCornerRadius?.x ?: 0f).coerceIn(0f, maxR),
+            (r?.topRightCornerRadius?.x ?: 0f).coerceIn(0f, maxR),
+            (r?.bottomRightCornerRadius?.x ?: 0f).coerceIn(0f, maxR),
+            (r?.bottomLeftCornerRadius?.x ?: 0f).coerceIn(0f, maxR),
+        )
+        shadow.setFloatUniform("radius", radius)
+        shadow.setFloatUniform("yOffset", yOffset)
+    }
+
+    private companion object {
+        const val SOURCE = """
+            uniform float2 bounds;
+            uniform float4 corners;
+            uniform float radius;
+            uniform float yOffset;
+            float roundedSdf(float2 pt) {
+                float2 p = pt - bounds * 0.5;
+                float r = p.x < 0.0 ? (p.y < 0.0 ? corners.x : corners.w)
+                                    : (p.y < 0.0 ? corners.y : corners.z);
+                float2 q = abs(p) - bounds * 0.5 + r;
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+            }
+            half4 main(float2 xy) {
+                float dOrig = roundedSdf(xy);
+                if (dOrig <= 0.0) return half4(0.0);
+                float dShift = roundedSdf(float2(xy.x, xy.y - yOffset));
+                if (dShift >= radius) return half4(0.0);
+                float t = 1.0 - clamp(max(dShift, 0.0) / max(radius, 0.001), 0.0, 1.0);
+                float a = 0.205 * t * t * t * smoothstep(0.0, 1.0, dOrig);
+                return half4(0.0, 0.0, 0.0, a);
             }
         """
     }

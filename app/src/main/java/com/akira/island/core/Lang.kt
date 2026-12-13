@@ -16,6 +16,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Язык приложения и острова. Русский и английский пишутся парой прямо в коде: tr("Зарядка", "Charging").
@@ -26,10 +27,21 @@ import java.util.Locale
 object Lang {
     /** Языки приложения: код → таблица переводов (у русского и английского таблиц нет) */
     val codes = listOf("ru", "en", "id", "pt", "kk", "fr", "es", "tr", "uk")
+    private val codesSet = codes.toSet()
+    private val localeMap = mapOf(
+        "ru" to Locale.forLanguageTag("ru"),
+        "id" to Locale.forLanguageTag("id"),
+        "pt" to Locale.forLanguageTag("pt-BR"),
+        "kk" to Locale.forLanguageTag("kk"),
+        "fr" to Locale.FRENCH,
+        "es" to Locale.forLanguageTag("es"),
+        "tr" to Locale.forLanguageTag("tr"),
+        "uk" to Locale.forLanguageTag("uk-UA"),
+    )
 
     private var assets: android.content.res.AssetManager? = null
     private var resources: Resources? = null
-    private val tables = HashMap<String, Map<String, String>>()
+    private val tables = ConcurrentHashMap<String, Map<String, String>>()
 
     /** Таблицы переводов читаются из assets — зовёт приложение при запуске. */
     fun init(context: Context) {
@@ -48,34 +60,21 @@ object Lang {
     val en: Boolean get() = code != "ru"
 
     /** Для дат: «пятница, 24 октября», «Friday, October 24», «Jumat, 24 Oktober» */
-    val locale: Locale
-        get() = when (code) {
-            "ru" -> Locale.forLanguageTag("ru")
-            "id" -> Locale.forLanguageTag("id")
-            "pt" -> Locale.forLanguageTag("pt-BR")
-            "kk" -> Locale.forLanguageTag("kk")
-            "fr" -> Locale.FRENCH
-            "es" -> Locale.forLanguageTag("es")
-            "tr" -> Locale.forLanguageTag("tr")
-            "uk" -> Locale.forLanguageTag("uk-UA")
-            else -> Locale.ENGLISH
-        }
+    val locale: Locale get() = localeMap[code] ?: Locale.ENGLISH
 
     private fun systemCode(): String {
         val lang = runCatching { (resources ?: Resources.getSystem()).configuration.locales[0].language }.getOrNull() ?: Locale.getDefault().language
         // Индонезийский у старых Android — «in»
         val c = if (lang == "in") "id" else lang
-        return if (c in codes) c else "en"
+        return if (c in codesSet) c else "en"
     }
 
     /** Таблица перевода языка [c]: английская строка → перевод. Пустая, если файла нет. */
-    fun table(c: String): Map<String, String> = synchronized(tables) {
-        tables.getOrPut(c) {
-            runCatching {
-                val raw = assets?.open("i18n/$c.json")?.bufferedReader()?.use { it.readText() } ?: return@runCatching emptyMap()
-                Json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), raw)
-            }.getOrDefault(emptyMap())
-        }
+    fun table(c: String): Map<String, String> = tables[c] ?: tables.computeIfAbsent(c) {
+        runCatching {
+            val raw = assets?.open("i18n/$c.json")?.bufferedReader()?.use { it.readText() } ?: return@runCatching emptyMap()
+            Json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), raw)
+        }.getOrDefault(emptyMap())
     }
 
     /** Строка на текущем языке по паре «русская — английская». */

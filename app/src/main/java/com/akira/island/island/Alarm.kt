@@ -280,7 +280,7 @@ fun AlarmCompact(a: AlarmInfo, s: IslandSettings) {
 @Composable
 fun AlarmExpanded(a: AlarmInfo, s: IslandSettings) {
     val context = LocalContext.current
-    val now = rememberWallNow(15_000)
+    val now = rememberMinuteNow()
     val left = (a.triggerAt - now).coerceAtLeast(0)
     val wake = isWakeUp(a.triggerAt)
     Row(Modifier.fillMaxWidth().clickable { openAlarm(context, a) }, verticalAlignment = Alignment.CenterVertically) {
@@ -311,7 +311,7 @@ fun AlarmBanner(n: Notice, a: AlarmInfo, s: IslandSettings, wideWidth: Dp) {
     val context = LocalContext.current
     val haptic = rememberHaptic()
     LaunchedEffect(n.id) { haptic() }
-    val now = rememberWallNow(30_000)
+    val now = rememberMinuteNow()
     val height = noticeHeight(s)
     val wake = isWakeUp(a.triggerAt)
     Row(

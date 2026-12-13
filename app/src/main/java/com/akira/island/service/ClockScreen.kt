@@ -109,9 +109,13 @@ object ClockScreenParser {
     private val anywhere = Regex("""(?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?""")
 
     /** Время где-нибудь в тексте: «Осталось 4:59» → 4:59. */
-    fun find(text: CharSequence?): Long? = text?.let { anywhere.find(it)?.value }?.let { parse(it) }
+    fun find(text: CharSequence?): Long? {
+        if (text == null || ':' !in text) return null
+        return anywhere.find(text)?.value?.let(::parse)
+    }
 
     fun parse(text: String): Long? {
+        if (':' !in text) return null
         val m = time.matchEntire(text.filterNot { it.isWhitespace() }) ?: return null
         val h = m.groupValues[1].toLongOrNull() ?: 0L
         val min = m.groupValues[2].toLong()

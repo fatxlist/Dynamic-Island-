@@ -101,21 +101,21 @@ object Messages {
         }
         val secret = visibility == Notification.VISIBILITY_SECRET
         if (locked && secret) return NotifDebug.add(pkg, tr("Скрыто на экране блокировки", "Hidden on the lock screen"))
-        val sensitive = Lockscreen.isSecure(service) &&
-            (secret || visibility == Notification.VISIBILITY_PRIVATE && !Lockscreen.showsPrivate(service))
+        val sensitive = (secret || visibility == Notification.VISIBILITY_PRIVATE && !Lockscreen.showsPrivate(service)) &&
+            Lockscreen.isSecure(service)
 
         val ex = n.extras ?: return
+        @Suppress("DEPRECATION")
+        val messages = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
         // Мессенджер дописал в уведомление ваш же ответ — это не новое сообщение
-        if (ownLastMessage(ex)) return NotifDebug.add(pkg, tr("Ваше же сообщение", "Your own message"))
+        if (ownLastMessage(ex, messages)) return NotifDebug.add(pkg, tr("Ваше же сообщение", "Your own message"))
         val title = (ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
             ?: ex.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.trim().orEmpty()
-        val text = lastMessage(ex)
+        val text = lastMessage(ex, messages)
             ?: (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim()
             ?: ""
         if (title.isEmpty() && text.isEmpty()) return NotifDebug.add(pkg, tr("Без текста", "No text"))
 
-        @Suppress("DEPRECATION")
-        val messages = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
         val last = messages?.lastOrNull() as? Bundle
         @Suppress("DEPRECATION")
         val senderIdentity = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -147,7 +147,7 @@ object Messages {
             actions = actions,
             // Разбор палитры нужен только для цвета кнопок «Из аватара»
             accent = if (s.accentMode == AccentMode.ADAPTIVE) accentOf(avatar ?: NotificationParser.icon(service, sbn.packageName)) else null,
-            history = history(ex),
+            history = history(ex, messages),
             sensitive = sensitive,
         )
         IslandBus.post(
@@ -189,9 +189,8 @@ object Messages {
     }
 
     /** Все сообщения переписки для списка под карточкой: у групп с именем отправителя. */
-    private fun history(ex: Bundle): List<String> {
-        @Suppress("DEPRECATION")
-        val arr: Array<Parcelable> = ex.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return emptyList()
+    private fun history(ex: Bundle, messages: Array<Parcelable>?): List<String> {
+        val arr = messages ?: return emptyList()
         // Read the MessagingStyle wire extra on older Android too; no newer platform API is invoked.
         val group = ex.getBoolean("android.isGroupConversation", false)
         return arr.mapNotNull { p ->
@@ -217,10 +216,8 @@ object Messages {
     }
 
     /** У переписок (MessagingStyle) берём последнее сообщение с именем отправителя в группах. */
-    private fun lastMessage(ex: Bundle): String? {
-        @Suppress("DEPRECATION")
-        val arr: Array<Parcelable>? = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
-        val last = arr?.lastOrNull() as? Bundle ?: return null
+    private fun lastMessage(ex: Bundle, messages: Array<Parcelable>?): String? {
+        val last = messages?.lastOrNull() as? Bundle ?: return null
         val text = last.getCharSequence("text")?.toString()?.trim() ?: return null
         // Read the MessagingStyle wire extra on older Android too; no newer platform API is invoked.
         val group = ex.getBoolean("android.isGroupConversation", false)
@@ -232,9 +229,8 @@ object Messages {
      * Own messages are identified positively by the user's MessagingStyle person. Missing sender
      * metadata is also used by third-party incoming notifications, so absence alone is not evidence.
      */
-    private fun ownLastMessage(ex: Bundle): Boolean {
-        @Suppress("DEPRECATION")
-        val arr: Array<Parcelable> = ex.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return false
+    private fun ownLastMessage(ex: Bundle, messages: Array<Parcelable>?): Boolean {
+        val arr = messages ?: return false
         val last = arr.lastOrNull() as? Bundle ?: return false
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && sentByMe(last, ex)
     }
@@ -271,6 +267,7 @@ private object Lockscreen {
     private val registered = AtomicBoolean(false)
     @Volatile private var showNotificationsCached: Boolean? = null
     @Volatile private var showPrivateCached: Boolean? = null
+    @Volatile private var keyguardManager: KeyguardManager? = null
 
     private fun ensureObserver(context: Context) {
         if (!registered.compareAndSet(false, true)) return
@@ -288,8 +285,10 @@ private object Lockscreen {
     }
 
     /** Есть ли PIN-код, графический ключ или пароль: без них система содержимое не прячет. */
-    fun isSecure(context: Context): Boolean =
-        context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+    fun isSecure(context: Context): Boolean {
+        val km = keyguardManager ?: context.applicationContext.getSystemService(KeyguardManager::class.java)?.also { keyguardManager = it }
+        return km?.isDeviceSecure == true
+    }
 
     /** «Уведомления на заблокированном экране» не выключены. */
     fun showsNotifications(context: Context): Boolean {

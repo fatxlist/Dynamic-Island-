@@ -41,7 +41,7 @@ object NotifApps {
 
     /** Пакет → название, новые — в конце */
     val apps = MutableStateFlow<Map<String, String>>(emptyMap())
-    private var loaded = false
+    @Volatile private var loaded = false
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), String.serializer())
 
@@ -54,17 +54,20 @@ object NotifApps {
 
     fun label(pkg: String): String = apps.value[pkg] ?: pkg
 
-    @Synchronized fun seen(context: Context, pkg: String, label: String) {
-        load(context)
-        if (apps.value[pkg] == label) return
-        val next = LinkedHashMap(apps.value).apply {
-            remove(pkg)
-            put(pkg, label)
-            while (size > LIMIT) remove(keys.first())
+    fun seen(context: Context, pkg: String, label: String) {
+        if (loaded && apps.value[pkg] == label) return
+        synchronized(this) {
+            load(context)
+            if (apps.value[pkg] == label) return
+            val next = LinkedHashMap(apps.value).apply {
+                remove(pkg)
+                put(pkg, label)
+                while (size > LIMIT) remove(keys.first())
+            }
+            apps.value = next
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, json.encodeToString(serializer, next)).apply()
         }
-        apps.value = next
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY, json.encodeToString(serializer, next)).apply()
     }
 }
 

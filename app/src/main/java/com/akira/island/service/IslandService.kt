@@ -99,7 +99,7 @@ class IslandService : AccessibilityService() {
     private var pendingReply = false
     private val windowsTrigger = Channel<Unit>(Channel.CONFLATED)
     private data class WindowStateRequest(val pkg: String, val cls: String, val checkShade: Boolean)
-    private val windowStateChannel = Channel<WindowStateRequest>(Channel.CONFLATED)
+    private var pendingWindowState: WindowStateRequest? = null
     private var wm: WindowManager? = null
     private var display: FrameLayout? = null
     private var touch: TouchRoot? = null
@@ -130,6 +130,7 @@ class IslandService : AccessibilityService() {
     private var screenEvents = false
     private var connected = false
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
     /** Экран блокировки был на экране — ждём, когда он уйдёт, чтобы сразу показать разблокировку */
     private var keyguardShown = false
 
@@ -150,13 +151,15 @@ class IslandService : AccessibilityService() {
             val next = tiltFilter.update(glassTiltFromGravity(e.values[0], e.values[1], screenRotation,
                 IslandBus.contentRotation.value), e.timestamp)
             val previous = IslandBus.glassTilt.value
-            if (abs(next.x - previous.x) > 0.01f || abs(next.y - previous.y) > 0.01f) IslandBus.glassTilt.value = next
+            if (abs(next.x - previous.x) > 0.015f || abs(next.y - previous.y) > 0.015f) IslandBus.glassTilt.value = next
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
 
     private var visible = true
+    private var overlayContentVisible = true
+    private var backdropMoving = false
     private var body = Rect.Zero
     private var bubble = Rect.Zero
     private var touchPending = false
@@ -263,22 +266,31 @@ class IslandService : AccessibilityService() {
                 var doShade: Boolean
                 var doFg: Boolean
                 var doReply: Boolean
+                var stateReq: WindowStateRequest?
                 synchronized(windowsLock) {
                     doShade = pendingShade; pendingShade = false
                     doFg = pendingForeground; pendingForeground = false
                     doReply = pendingReply; pendingReply = false
+                    stateReq = pendingWindowState; pendingWindowState = null
                 }
                 if (!IslandBus.screenOn.value) continue
                 val settings = SettingsRepo.current
                 val lockedByKeyguard = keyguard?.isKeyguardLocked == true
                 var shadeResult: Boolean? = null
                 var fgResult: Pair<String, String>? = null
+                var shouldUpdateReqFg = false
                 var kbResult: Boolean? = null
+                val req = stateReq
                 withWindowSnapshot { openWindows ->
                     if (doShade) {
                         shadeResult = if (lockedByKeyguard) false else runCatching { openWindows.any(::isShadeWindow) }.getOrDefault(false)
                     }
-                    if (doFg) {
+                    if (req != null && req.pkg != "com.android.systemui" && !isKeyboard(req.pkg, req.cls) &&
+                        !(req.pkg == packageName && !req.cls.endsWith("Activity"))
+                    ) {
+                        val focused = foregroundWindow(openWindows)
+                        shouldUpdateReqFg = focused == null || req.pkg == focused.first
+                    } else if (doFg) {
                         fgResult = foregroundWindow(openWindows)
                     }
                     if (doReply) {
@@ -287,8 +299,12 @@ class IslandService : AccessibilityService() {
                 }
                 withContext(Dispatchers.Main.immediate) {
                     shadeResult?.let { applyShadeState(it, settings.collapseOnShade) }
-                    fgResult?.let { (pkg, cls) ->
-                        if (pkg != IslandBus.foregroundPackage.value) updateForeground(pkg, cls)
+                    if (req != null && shouldUpdateReqFg) {
+                        updateForeground(req.pkg, req.cls)
+                    } else {
+                        fgResult?.let { (pkg, cls) ->
+                            if (pkg != IslandBus.foregroundPackage.value) updateForeground(pkg, cls)
+                        }
                     }
                     kbResult?.let { kb ->
                         if (IslandBus.reply.value != null) {
@@ -302,33 +318,9 @@ class IslandService : AccessibilityService() {
                 }
             }
         }
-        scope.launch(a11yDispatcher) {
-            for (req in windowStateChannel) {
-                if (!IslandBus.screenOn.value) continue
-                val settings = SettingsRepo.current
-                val lockedByKeyguard = keyguard?.isKeyguardLocked == true
-                var shadeResult: Boolean? = null
-                var shouldUpdateFg = false
-                withWindowSnapshot { openWindows ->
-                    if (req.checkShade) {
-                        shadeResult = if (lockedByKeyguard) false else runCatching { openWindows.any(::isShadeWindow) }.getOrDefault(false)
-                    }
-                    if (req.pkg != "com.android.systemui" && !isKeyboard(req.pkg, req.cls) &&
-                        !(req.pkg == packageName && !req.cls.endsWith("Activity"))
-                    ) {
-                        val focused = foregroundWindow(openWindows)
-                        shouldUpdateFg = focused == null || req.pkg == focused.first
-                    }
-                }
-                withContext(Dispatchers.Main.immediate) {
-                    shadeResult?.let { applyShadeState(it, settings.collapseOnShade) }
-                    if (shouldUpdateFg) updateForeground(req.pkg, req.cls)
-                }
-            }
-        }
         scrollToTop = ScrollToTop(scope, { windows },
             canRun = { IslandBus.screenOn.value && !IslandBus.locked.value && !IslandBus.keyguard.value &&
-                keyguard?.isKeyguardLocked == false && getSystemService(PowerManager::class.java)?.isInteractive == true },
+                keyguard?.isKeyguardLocked == false && power?.isInteractive == true },
             isExcluded = { pkg, cls -> pkg == packageName || pkg == "com.android.systemui" || isKeyboard(pkg, cls) },
             report = { result ->
                 val message = when (result) {
@@ -380,6 +372,7 @@ class IslandService : AccessibilityService() {
         // Экран погас — дальше будет экран блокировки, ждём его ухода; оплаты телефоном уже не будет
         scope.launch {
             IslandBus.screenOn.collect {
+                readDisplayState()
                 applyCurrentSettings()
                 if (!it) {
                     scrollToTop?.cancel()
@@ -487,6 +480,13 @@ class IslandService : AccessibilityService() {
                                         scheduleBackdrop()
                                     }
                                 },
+                                onContentVisible = { shown ->
+                                    if (overlayContentVisible != shown) {
+                                        overlayContentVisible = shown
+                                        refreshTilt()
+                                    }
+                                },
+                                onBackdropMotion = { moving -> backdropMoving = moving },
                             )
                         }
                     }
@@ -509,7 +509,7 @@ class IslandService : AccessibilityService() {
             inPreDraw = true
             try {
                 // Sample animated graphics-layer transforms even when content itself is cached.
-                if (SettingsRepo.current.usesBackdropBlur) backdropSampler?.invoke()
+                if (SettingsRepo.current.usesBackdropBlur && (backdropMoving || backdropGeometry == null)) backdropSampler?.invoke()
                 // Layout has supplied the current bounds; prepare the material before foreground draw.
                 if (backdropPending) backdropUpdate.run()
             } finally {
@@ -639,7 +639,7 @@ class IslandService : AccessibilityService() {
         // Compose в его окне не рисует и не просыпается ради анимаций и эквалайзера, пока остров снова не покажется.
         // С погашенным экраном так не делаем: включили экран — остров сразу показывает то, что есть сейчас,
         // а украшения и без того ждут экрана
-        owner.setActive(visible)
+        owner.setActive(shouldRunOverlayComposition(visible, IslandBus.screenOn.value, IslandBus.displayState.value, s.hideOnAod))
         refreshTilt()
         if (!visible) Controls.collapse()
         if (placeDisplayWindow(s, turn)) display?.let { v -> runCatching { wm?.updateViewLayout(v, displayParams) } }
@@ -779,7 +779,7 @@ class IslandService : AccessibilityService() {
 
     private fun refreshTilt() {
         val s = SettingsRepo.current.forPowerSave(IslandBus.powerSave.value)
-        setTiltEnabled(visible && s.liquidGlass && s.enabled && !s.reduceEffects && IslandBus.screenOn.value)
+        setTiltEnabled(shouldSampleGlassTilt(visible, overlayContentVisible, s.liquidGlass, s.enabled, s.reduceEffects, IslandBus.screenOn.value))
     }
 
     private fun setTiltEnabled(on: Boolean) {
@@ -788,7 +788,7 @@ class IslandService : AccessibilityService() {
         val sm = getSystemService(SensorManager::class.java) ?: return
         if (on) {
             val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
-            sm.registerListener(tiltListener, sensor, SensorManager.SENSOR_DELAY_UI)
+            sm.registerListener(tiltListener, sensor, 50_000, 50_000)
         } else {
             sm.unregisterListener(tiltListener)
             tiltFilter.reset()
@@ -931,12 +931,13 @@ class IslandService : AccessibilityService() {
     /** Пока открыт ввод ответа: клавиатуру спрятали («Назад») — ввод закрывается, как в шторке. */
     private fun onWindowsChanged(event: AccessibilityEvent) {
         if (!IslandBus.screenOn.value) return
-        checkUnlock()
-        val settings = SettingsRepo.current
-        val checkShade = settings.collapseOnShade || settings.faceUnlockOnly
         val foregroundChanges = AccessibilityEvent.WINDOWS_CHANGE_ACTIVE or AccessibilityEvent.WINDOWS_CHANGE_FOCUSED or
             AccessibilityEvent.WINDOWS_CHANGE_ADDED or AccessibilityEvent.WINDOWS_CHANGE_REMOVED
-        val checkForeground = !IslandBus.keyguard.value && (Build.VERSION.SDK_INT < 28 || event.windowChanges and foregroundChanges != 0)
+        val windowListChanged = Build.VERSION.SDK_INT < 28 || event.windowChanges and foregroundChanges != 0
+        if (keyguardShown || IslandBus.keyguard.value || windowListChanged) checkUnlock()
+        val settings = SettingsRepo.current
+        val checkShade = settings.collapseOnShade || settings.faceUnlockOnly
+        val checkForeground = !IslandBus.keyguard.value && windowListChanged
         val checkReply = IslandBus.reply.value != null
         if (!checkShade && !checkForeground && !checkReply) return
         synchronized(windowsLock) {
@@ -982,7 +983,11 @@ class IslandService : AccessibilityService() {
             }
             return
         }
-        windowStateChannel.trySend(WindowStateRequest(pkg, cls, checkShade))
+        synchronized(windowsLock) {
+            if (checkShade) pendingShade = true
+            pendingWindowState = WindowStateRequest(pkg, cls, checkShade)
+        }
+        windowsTrigger.trySend(Unit)
     }
 
     private fun foregroundWindow(openWindows: List<AccessibilityWindowInfo>): Pair<String, String>? = runCatching {
@@ -1065,6 +1070,8 @@ class IslandService : AccessibilityService() {
         touchSettleScheduled = false
         runCatching { displays?.unregisterDisplayListener(displayListener) }
         IslandBus.egg.value = false
+        overlayContentVisible = true
+        backdropMoving = false
         setTiltEnabled(false)
         IslandBus.serviceRunning.value = false
         IslandBus.displayState.value = Display.STATE_UNKNOWN
@@ -1154,3 +1161,23 @@ internal fun touchUpdateDelayMs(
     val elapsed = nowMs - lastApplyMs
     return if (elapsed < 0L || elapsed >= minIntervalMs) 0L else minIntervalMs - elapsed
 }
+
+internal fun shouldRunOverlayComposition(
+    visible: Boolean,
+    screenOn: Boolean,
+    displayState: Int,
+    hideOnAod: Boolean,
+): Boolean {
+    if (!visible) return false
+    if (screenOn) return true
+    return (displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND) && !hideOnAod
+}
+
+internal fun shouldSampleGlassTilt(
+    visible: Boolean,
+    contentVisible: Boolean,
+    liquidGlass: Boolean,
+    enabled: Boolean,
+    reduceEffects: Boolean,
+    screenOn: Boolean,
+): Boolean = visible && contentVisible && liquidGlass && enabled && !reduceEffects && screenOn

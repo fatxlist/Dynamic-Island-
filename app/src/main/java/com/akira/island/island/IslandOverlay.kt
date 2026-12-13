@@ -194,13 +194,14 @@ fun IslandOverlay(
     onBackdropSampler: (((() -> Unit)?) -> Unit)? = null,
     onIdleNetworkVisible: ((Boolean) -> Unit)? = null,
     rotation: Int = 0,
+    onContentVisible: ((Boolean) -> Unit)? = null,
+    onBackdropMotion: ((Boolean) -> Unit)? = null,
 ) {
     val saved by SettingsRepo.state.collectAsState()
     val powerSave by IslandBus.powerSave.collectAsState()
     // В энергосбережении Android с «Экономией заряда» остров обходится без живых эффектов
     val s = remember(saved, powerSave) { saved.forPowerSave(powerSave) }
     val media by IslandBus.media.collectAsState()
-    val lyrics by IslandBus.lyrics.collectAsState()
     val progress by IslandBus.progress.collectAsState()
     val chrono by IslandBus.chrono.collectAsState()
     val calls by IslandBus.calls.collectAsState()
@@ -457,6 +458,12 @@ fun IslandOverlay(
     val timedHidden = autoHideEligible && idleTimedOut
     // Explicitly hiding the empty capsule retains its previous non-interactive behavior.
     val hidden = timedHidden || s.hideIdle && primary is Act.Idle && secondary == null && !showExpanded && !calibrating && !(s.evLock && keyguard)
+    if (onContentVisible != null) {
+        DisposableEffect(!hidden) {
+            onContentVisible(!hidden)
+            onDispose { onContentVisible(false) }
+        }
+    }
     val idleRateVisible = s.idleNetworkRate && !hidden && !showExpanded && !keyguard && !calibrating &&
         !(s.collapseOnShade && shadeOpen) && primary is Act.Idle
     if (onIdleNetworkVisible != null) {
@@ -506,8 +513,9 @@ fun IslandOverlay(
             exit = if (s.reduceEffects) fadeOut() else scaleOut(islandSpec(s), targetScale = 0.3f, transformOrigin = top) + fadeOut(tween(160)),
         ) {
             val bubble = lastSecondary[0]?.withoutChargingWave(showExpanded)
-            IslandRow(slot, s, primary, showExpanded, lyrics, battery, bubbleVisible, bubble, calibrating,
-                onBody, onBubble, onBackdropShape, onBackdropSampler, rotation, getActivities = getActivities)
+            IslandRow(slot, s, primary, showExpanded, null, battery, bubbleVisible, bubble, calibrating,
+                onBody, onBubble, onBackdropShape, onBackdropSampler, rotation, getActivities = getActivities,
+                liveLyrics = true, onBackdropMotion = onBackdropMotion)
         }
         if (timedHidden) CameraWakeTarget(s, onBounds = { r ->
             wakeBounds.value = r
@@ -561,6 +569,8 @@ internal fun IslandRow(
     rotation: Int = 0,
     fixedViewport: Boolean = false,
     getActivities: () -> List<Act> = { emptyList() },
+    liveLyrics: Boolean = false,
+    onBackdropMotion: ((Boolean) -> Unit)? = null,
 ) {
     val compactWidth = remember { mutableIntStateOf(0) }
     val wrapPreview = LocalIslandPreview.current && !fixedViewport
@@ -579,7 +589,8 @@ internal fun IslandRow(
             BubbleSlot(bubbleVisible, bubbleAct, s, bubbleDiameter, onBubbleBounds, left)
             IslandBody(primary, showExpanded, s, lyrics, battery, calibrating, onBodyBounds,
                 onBackdropShape, onBackdropSampler, onCompactWidth = reportCompactWidth, rotation = rotation,
-                belowStatusBar = moveBelow, getActivities = getActivities)
+                belowStatusBar = moveBelow, getActivities = getActivities, liveLyrics = liveLyrics,
+                onBackdropMotion = onBackdropMotion)
         },
     ) { children, constraints ->
         val pad = ISLAND_PAD_DP.dp.roundToPx()
@@ -691,6 +702,8 @@ internal fun IslandBody(
     rotation: Int = 0,
     belowStatusBar: Boolean = false,
     getActivities: () -> List<Act> = { emptyList() },
+    liveLyrics: Boolean = false,
+    onBackdropMotion: ((Boolean) -> Unit)? = null,
 ) {
     val preview = LocalIslandPreview.current
     val context = LocalContext.current
@@ -753,7 +766,10 @@ internal fun IslandBody(
     val glowClock = rememberFxClock(glowOn && s.glowPulse)
     val ambientOn = glowOn && s.glowAmbient && !s.glowCustomColor
     val ambient = if (ambientOn) remember { AmbientGlow() } else null
-    val solidGlowShader = remember { if (Build.VERSION.SDK_INT >= 33) runCatching { SolidGlowShader() }.getOrNull() else null }
+    val glowFeature = s.fxGlow && !s.reduceEffects && !calibrating
+    val solidGlowShader = remember(glowFeature) {
+        if (glowFeature && Build.VERSION.SDK_INT >= 33) runCatching { SolidGlowShader() }.getOrNull() else null
+    }
     val glowScratchPath = remember { Path() }
     val ambientBitmap = playingMedia?.art
     val ambientFallback = playingMedia?.accent
@@ -794,8 +810,9 @@ internal fun IslandBody(
     val pull = remember { Animatable(0f) }
 
     // Liquid Glass: при смене содержимого по стеклу пробегает блик, при наклоне телефона блики сдвигаются
-    val tilt = IslandBus.glassTilt.collectAsState()
     val previewTilt = LocalGlassTilt.current
+    val tilt = if (s.liquidGlass && !s.reduceEffects && previewTilt == null) IslandBus.glassTilt.collectAsState()
+        else remember { mutableStateOf(com.akira.island.core.GlassTilt.Zero) }
     val sheen = remember { Animatable(-1f) }
     LaunchedEffect(primary.id, expanded, s.liquidGlass, s.reduceEffects) {
         sheen.snapTo(-1f)
@@ -823,7 +840,8 @@ internal fun IslandBody(
     val egg = realEgg && !preview
     // Native material follows the drawn contour, including spring/drag transforms.
     // Touch bounds retain their existing behavior.
-    val reportedBackdrop = remember { arrayOfNulls<BackdropGeometry>(1) }
+    val reportedBackdrop = remember { FloatArray(6) { Float.NaN } }
+    val reportedFlags = remember { IntArray(2) { -1 } }
     val backdropCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val backdropDensity = LocalDensity.current
     fun reportBackdrop() {
@@ -832,16 +850,35 @@ internal fun IslandBody(
             val origin = c.localToWindow(Offset.Zero)
             val x = c.localToWindow(Offset(c.size.width.toFloat(), 0f))
             val y = c.localToWindow(Offset(0f, c.size.height.toFloat()))
-            val scale = maxOf((x-origin).getDistance()/c.size.width, (y-origin).getDistance()/c.size.height)
-            val geometry = BackdropGeometry(c.boundsInWindow(),
-                with(backdropDensity) { corner.value.coerceAtLeast(0.dp).toPx() }*scale,
-                with(backdropDensity) { (if (s.notch) s.notchTopRadius.coerceAtLeast(0).dp else corner.value.coerceAtLeast(0.dp)).toPx() }*scale,
-                !calibrating && !egg && scale.isFinite(), large)
-            if (reportedBackdrop[0] != geometry) {
-                reportedBackdrop[0] = geometry
-                onBackdropShape(geometry)
+            val scale = maxOf((x - origin).getDistance() / c.size.width, (y - origin).getDistance() / c.size.height)
+            val bounds = c.boundsInWindow()
+            val bottomR = with(backdropDensity) { corner.value.coerceAtLeast(0.dp).toPx() } * scale
+            val topR = with(backdropDensity) { (if (s.notch) s.notchTopRadius.coerceAtLeast(0).dp else corner.value.coerceAtLeast(0.dp)).toPx() } * scale
+            val usableInt = if (!calibrating && !egg && scale.isFinite()) 1 else 0
+            val cardInt = if (large) 1 else 0
+            if (reportedBackdrop[0] != bounds.left || reportedBackdrop[1] != bounds.top ||
+                reportedBackdrop[2] != bounds.right || reportedBackdrop[3] != bounds.bottom ||
+                reportedBackdrop[4] != bottomR || reportedBackdrop[5] != topR ||
+                reportedFlags[0] != usableInt || reportedFlags[1] != cardInt
+            ) {
+                reportedBackdrop[0] = bounds.left
+                reportedBackdrop[1] = bounds.top
+                reportedBackdrop[2] = bounds.right
+                reportedBackdrop[3] = bounds.bottom
+                reportedBackdrop[4] = bottomR
+                reportedBackdrop[5] = topR
+                reportedFlags[0] = usableInt
+                reportedFlags[1] = cardInt
+                onBackdropShape(BackdropGeometry(bounds, bottomR, topR, usableInt == 1, large))
             }
         }
+    }
+    if (onBackdropMotion != null) {
+        val moving = frames.isRunning || jellyX.isRunning || jellyY.isRunning || pull.isRunning ||
+            pull.value != 0f || shake.isRunning || shake.value != 0f || corner.value != cornerTarget ||
+            egg || PayFx.pop.floatValue != 1f
+        SideEffect { onBackdropMotion(moving) }
+        DisposableEffect(onBackdropMotion) { onDispose { onBackdropMotion(false) } }
     }
     DisposableEffect(onBackdropSampler, s.usesBackdropBlur, s.notch, s.notchTopRadius, large, calibrating, egg, preview, backdropDensity) {
         onBackdropSampler?.invoke { reportBackdrop() }
@@ -1046,9 +1083,9 @@ internal fun IslandBody(
                         left = if (rotation < 0) inset else 0.dp,
                         right = if (rotation > 0) inset else 0.dp,
                     ).verticalScroll(scroll, enabled = scroll.maxValue > 0)) {
-                        ExpandedContent(act, s, lyrics, battery, expandedWidth, sideCamera = true)
+                        ExpandedContent(act, s, lyrics, battery, expandedWidth, sideCamera = true, liveLyrics = liveLyrics)
                     }
-                } else if (frame.expanded) ExpandedContent(act, s, lyrics, battery, expandedWidth, sideCamera = belowStatusBar)
+                } else if (frame.expanded) ExpandedContent(act, s, lyrics, battery, expandedWidth, sideCamera = belowStatusBar, liveLyrics = liveLyrics)
                 else CompactContent(act, s, expandedWidth, belowStatusBar)
             }
         }
@@ -1272,9 +1309,10 @@ private fun glowBreath(timeMs: Long): Float =
 @Composable
 private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
     val haptic = rememberHaptic()
-    val tilt = IslandBus.glassTilt.collectAsState()
     val previewTilt = LocalGlassTilt.current
-    val now = rememberNow(500, active = act is Act.TimerA && !act.t.paused && !act.t.ringing)
+    val tilt = if (s.liquidGlass && !s.reduceEffects && previewTilt == null) IslandBus.glassTilt.collectAsState()
+        else remember { mutableStateOf(com.akira.island.core.GlassTilt.Zero) }
+    val now = if (act is Act.TimerA) rememberAlignedNow(act.t.endAt, countDown = true, active = !act.t.paused && !act.t.ringing) else 0L
     val currentAct by rememberUpdatedState(act)
     val isLeft by rememberUpdatedState(s.bubbleSide == BubbleSide.LEFT)
     val gestures = s.bubbleGestures && !LocalIslandPreview.current
