@@ -716,7 +716,8 @@ private fun StopwatchExpanded(w: StopwatchState) {
  */
 @Composable
 private fun TorchCard(t: TorchState, s: IslandSettings) {
-    val haptic = rememberHaptic()
+    val tickHaptic = rememberHaptic(HapticKind.TICK)
+    val offHaptic = rememberHaptic(HapticKind.COLLAPSE)
     val max = t.maxLevel.coerceAtLeast(1)
     var level by remember { mutableFloatStateOf(t.level.toFloat()) }
     LaunchedEffect(t.level) { level = t.level.toFloat() }
@@ -741,7 +742,7 @@ private fun TorchCard(t: TorchState, s: IslandSettings) {
                     level = (level - dy / (size.height * 0.6f) * max).coerceIn(1f, max.toFloat())
                     val after = Math.round(level)
                     if (after != before) {
-                        haptic()
+                        tickHaptic()
                         Controls.torchLevel(after)
                         if (!s.reduceEffects) scope.launch {
                             flare.snapTo(1f)
@@ -752,7 +753,7 @@ private fun TorchCard(t: TorchState, s: IslandSettings) {
             }
             .pointerInput(Unit) {
                 detectTapGestures {
-                    haptic()
+                    offHaptic()
                     Controls.torchOff()
                 }
             },
@@ -1071,6 +1072,14 @@ private fun IdleExpanded(s: IslandSettings, battery: BatteryInfo) {
             )
             if (measurements.isNotEmpty()) Text(measurements.joinToString(" · "), color = Dim, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 8.dp))
+        }
+        if (!fullBattery.charging && fullBattery.chargeLimited) {
+            Text(
+                tr("Лимит заряда 80%", "Charge limit 80%"),
+                color = Tints.Green.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
         if (weatherInMenu) PanelWeather(s, extras, now)
         IdleExtras(s)

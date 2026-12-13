@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.akira.island.R
 import com.akira.island.core.LiveInfo
+import com.akira.island.core.LiveKind
 import com.akira.island.core.Notice
 import com.akira.island.core.NoticeStyle
 import com.akira.island.core.Turn
@@ -35,6 +36,18 @@ import java.util.concurrent.ConcurrentHashMap
  * приложение рисует своей раскладкой (RemoteViews): у Яндекс Навигатора расстояние и время часто
  * лежат только там, а в заголовке — одно «Навигатор запущен».
  */
+internal data class PromotedLiveExtras(val promoted: Boolean, val criticalText: String?)
+
+internal fun parsePromotedLiveExtras(
+    template: String?,
+    requestPromoted: Boolean,
+    shortCriticalText: String?,
+): PromotedLiveExtras {
+    val isProgressStyle = template?.endsWith("ProgressStyle") == true
+    val text = shortCriticalText?.trim()?.takeIf { it.isNotEmpty() }
+    return PromotedLiveExtras(requestPromoted || isProgressStyle, text)
+}
+
 object LiveParser {
     /** Что нашлось в раскладке уведомления: тексты по порядку и маленькая картинка (значок манёвра). */
     private class Remote(val texts: List<String>, val image: Bitmap?, val note: String)
@@ -47,17 +60,23 @@ object LiveParser {
     fun parse(context: Context, sbn: StatusBarNotification, fallbackTitle: String): LiveInfo? {
         val n = sbn.notification
         val ex = n.extras
-        val kind = LiveApps.kind(sbn.packageName, n.category) ?: return null
+        val promoted = parsePromotedLiveExtras(
+            runCatching { ex.getString(Notification.EXTRA_TEMPLATE) }.getOrNull(),
+            ex.getBoolean("android.requestPromotedOngoing", false),
+            ex.getCharSequence("android.shortCriticalText")?.toString(),
+        )
+        val kind = LiveApps.kind(sbn.packageName, n.category)
+            ?: if (promoted.promoted && sbn.isOngoing) LiveKind.DELIVERY else return null
         val head = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val sub = (ex.getCharSequence(Notification.EXTRA_SUB_TEXT) ?: ex.getCharSequence(Notification.EXTRA_INFO_TEXT))
             ?.toString()?.trim().orEmpty()
-        val fields = listOf(head, text, big, sub)
+        val fields = listOfNotNull(head, text, big, sub, promoted.criticalText)
         // Собрать чужую раскладку — дорого, а обычные уведомления (акции, «заказ доставлен») её не требуют
         val remote = if (!sbn.isOngoing) {
             Remote(emptyList(), null, tr("не разбиралась: уведомление не постоянное", "not parsed: the notification isn't ongoing"))
-        } else if (findDistance(fields) != null && findEta(fields) != null) {
+        } else if (promoted.criticalText != null || (findDistance(fields) != null && findEta(fields) != null)) {
             Remote(emptyList(), null, tr("не разбиралась: расстояние и время есть в полях", "not parsed: distance and time are in the fields"))
         } else {
             remoteFor(context, sbn.key, n)
@@ -88,7 +107,7 @@ object LiveParser {
             art = art?.asImageBitmap(),
             postTime = sbn.postTime,
             open = n.contentIntent,
-            distance = findDistance(all),
+            distance = findDistance(all) ?: promoted.criticalText?.takeIf { it.length <= 14 },
             eta = findEta(all),
             turn = turn,
         )

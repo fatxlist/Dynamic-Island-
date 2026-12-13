@@ -186,7 +186,17 @@ internal fun effectiveFxFps(
     configuredFps: Int,
     expanded: Boolean,
     previewActive: Boolean,
+): Int = effectiveFxFps(configuredFps, expanded, previewActive, thermalThrottled = false)
+
+internal fun effectiveFxFps(
+    configuredFps: Int,
+    expanded: Boolean,
+    previewActive: Boolean,
+    thermalThrottled: Boolean,
 ): Int {
+    if (thermalThrottled) {
+        return if (configuredFps == 0 || configuredFps > 30) 30 else configuredFps
+    }
     if (expanded || previewActive) return configuredFps
     return when {
         configuredFps == 0 -> 60
@@ -239,7 +249,12 @@ private object FxClock {
                 }
             }
             lastFrameNanos = frameNanos
-            val fps = effectiveFxFps(SettingsRepo.current.fxRate.fps, IslandBus.expanded.value, previewSubscribers > 0)
+            val fps = effectiveFxFps(
+                SettingsRepo.current.fxRate.fps,
+                IslandBus.expanded.value,
+                previewSubscribers > 0,
+                IslandBus.thermalThrottled.value,
+            )
             if (shouldEmitFxFrame(frameNanos, lastEmitNanos, fps, estimatedVsyncNanos)) {
                 lastEmitNanos = frameNanos
                 time.longValue = frameNanos / 1_000_000L
@@ -288,7 +303,9 @@ private object FxClock {
     }
 
     private fun ensurePosted() {
-        if (canRun() && !posted) {
+        val active = canRun()
+        IslandBus.fxActive.value = active
+        if (active && !posted) {
             posted = true
             lastFrameNanos = 0L
             lastDelayMs = 0L
@@ -305,6 +322,7 @@ private object FxClock {
     }
 
     private fun stopPosting() {
+        IslandBus.fxActive.value = false
         if (posted) {
             posted = false
             Choreographer.getInstance().removeFrameCallback(frameCallback)
@@ -405,28 +423,88 @@ fun rememberAlignedWallNow(anchorMs: Long, countDown: Boolean, active: Boolean =
     return now
 }
 
+enum class HapticKind { TAP, TICK, EXPAND, COLLAPSE, CONFIRM, REJECT }
+
 @Composable
-fun rememberHaptic(): () -> Unit {
+fun rememberHaptic(kind: HapticKind = HapticKind.TAP): () -> Unit {
     val view = LocalView.current
     val context = LocalContext.current
     val preview = LocalIslandPreview.current
-    return remember(view, context, preview) {
+    val vibrator = remember(context) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+    }
+    return remember(view, context, preview, vibrator, kind) {
         {
             if (!preview && SettingsRepo.current.haptics) {
-                val performed = view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                val systemHaptics = !performed && runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (kind == HapticKind.CONFIRM || kind == HapticKind.REJECT)) {
+                    val code = if (kind == HapticKind.CONFIRM) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT
+                    if (view.performHapticFeedback(code)) return@remember
+                }
+                val systemHaptics = runCatching {
                     Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
-                }.getOrDefault(false)
-                if (!performed && systemHaptics) {
-                    // Some overlay windows cannot request view haptics; use the public vibrator API as a fallback.
+                }.getOrDefault(true)
+                val playedPrimitive = if (systemHaptics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && vibrator?.hasVibrator() == true) {
                     runCatching {
-                        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-                        } else {
-                            @Suppress("DEPRECATION")
-                            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                        val effect = when (kind) {
+                            HapticKind.TICK -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+                            ) {
+                                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.42f).compose()
+                            } else if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+                                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.40f).compose()
+                            } else null
+                            HapticKind.TAP -> if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+                                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f).compose()
+                            } else null
+                            HapticKind.EXPAND -> if (vibrator.areAllPrimitivesSupported(
+                                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                                )
+                            ) {
+                                VibrationEffect.startComposition()
+                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.42f)
+                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.58f, 18)
+                                    .compose()
+                            } else null
+                            HapticKind.COLLAPSE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_THUD)
+                            ) {
+                                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.48f).compose()
+                            } else if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL)) {
+                                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, 0.45f).compose()
+                            } else null
+                            HapticKind.CONFIRM -> if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+                                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.70f).compose()
+                            } else null
+                            HapticKind.REJECT -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                vibrator.areAllPrimitivesSupported(
+                                    VibrationEffect.Composition.PRIMITIVE_THUD,
+                                    VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+                                )
+                            ) {
+                                VibrationEffect.startComposition()
+                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.65f)
+                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.45f, 45)
+                                    .compose()
+                            } else null
                         }
-                        if (vibrator?.hasVibrator() == true) {
+                        if (effect != null) {
+                            vibrator.vibrate(effect)
+                            true
+                        } else false
+                    }.getOrDefault(false)
+                } else false
+                if (!playedPrimitive) {
+                    val performed = view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (!performed && systemHaptics && vibrator?.hasVibrator() == true) {
+                        runCatching {
                             vibrator.vibrate(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
                                 VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
                             else VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE))

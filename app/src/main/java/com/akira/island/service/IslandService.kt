@@ -160,6 +160,22 @@ class IslandService : AccessibilityService() {
     private var visible = true
     private var overlayContentVisible = true
     private var backdropMoving = false
+    private var lastRequestedFrameRate = Float.NaN
+    private var hintSession: android.os.PerformanceHintManager.Session? = null
+    private var lastHintTargetNs = 0L
+    private val thermalListener = if (Build.VERSION.SDK_INT >= 29) {
+        PowerManager.OnThermalStatusChangedListener { status ->
+            handler.post {
+                if (!connected) return@post
+                IslandBus.thermalThrottled.value = status >= PowerManager.THERMAL_STATUS_MODERATE
+                val severe = status >= PowerManager.THERMAL_STATUS_SEVERE
+                if (IslandBus.thermalSevere.value != severe) {
+                    IslandBus.thermalSevere.value = severe
+                    scheduleBackdrop()
+                }
+            }
+        }
+    } else null
     private var body = Rect.Zero
     private var bubble = Rect.Zero
     private var touchPending = false
@@ -245,6 +261,9 @@ class IslandService : AccessibilityService() {
         readDisplayState()
         // Поворот на 180° (из одной альбомной в другую) конфигурацию не меняет — о нём сообщает только экран
         runCatching { displays?.registerDisplayListener(displayListener, handler) }
+        if (Build.VERSION.SDK_INT >= 29) {
+            thermalListener?.let { l -> runCatching { power?.addThermalStatusListener(l) } }
+        }
 
         createWindows()
         KeepAliveService.sync(this)
@@ -450,6 +469,13 @@ class IslandService : AccessibilityService() {
             SettingsRepo.update { copy(islandVersion = version) }
         }
 
+        scope.launch {
+            combine(
+                IslandBus.fxActive,
+                SettingsRepo.state.map { it.fxRate }.distinctUntilChanged(),
+                IslandBus.powerSave,
+            ) { _, _, _ -> Unit }.collect { updateRequestedFrameRate() }
+        }
         // Пасхалка: та самая песня играет — остров празднует (эффектам хватает высоты окна)
         Egg.watch(this, scope)
     }
@@ -486,7 +512,13 @@ class IslandService : AccessibilityService() {
                                         refreshTilt()
                                     }
                                 },
-                                onBackdropMotion = { moving -> backdropMoving = moving },
+                                onBackdropMotion = { moving ->
+                                    if (backdropMoving != moving) {
+                                        backdropMoving = moving
+                                        updateRequestedFrameRate()
+                                        updateAdpfHint(moving)
+                                    }
+                                },
                             )
                         }
                     }
@@ -582,7 +614,8 @@ class IslandService : AccessibilityService() {
     private fun updateBackdrop() {
         val s = SettingsRepo.current
         val allowed = backdropAllowed(s.usesBackdropBlur, s.enabled, visible && display?.alpha == 1f,
-            IslandBus.screenOn.value, IslandBus.locked.value, IslandBus.powerSave.value, s.reduceEffects, backdropGeometry?.usable == true)
+            IslandBus.screenOn.value, IslandBus.locked.value, IslandBus.powerSave.value,
+            s.reduceEffects || IslandBus.thermalSevere.value, backdropGeometry?.usable == true)
         if (!allowed || Build.VERSION.SDK_INT < 31) {
             backdrop?.hide(); bubbleBackdrop?.hide()
             if (!s.usesBackdropBlur) {
@@ -644,6 +677,40 @@ class IslandService : AccessibilityService() {
         if (!visible) Controls.collapse()
         if (placeDisplayWindow(s, turn)) display?.let { v -> runCatching { wm?.updateViewLayout(v, displayParams) } }
         updateTouchWindow()
+        updateRequestedFrameRate()
+    }
+
+    private fun updateRequestedFrameRate() {
+        if (Build.VERSION.SDK_INT < 35) return
+        val view = display ?: return
+        val fps = SettingsRepo.current.forPowerSave(IslandBus.powerSave.value).fxRate.fps
+        val rate = requestedOverlayFrameRate(backdropMoving, IslandBus.fxActive.value, fps)
+        val apiRate = when {
+            backdropMoving -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            rate > 0f -> rate
+            else -> View.REQUESTED_FRAME_RATE_CATEGORY_LOW
+        }
+        if (apiRate != lastRequestedFrameRate) {
+            lastRequestedFrameRate = apiRate
+            runCatching { view.setRequestedFrameRate(apiRate) }
+        }
+    }
+
+    private fun updateAdpfHint(moving: Boolean) {
+        if (Build.VERSION.SDK_INT < 31) return
+        val targetNs = if (moving) 8_333_333L else 16_666_667L
+        if (moving && hintSession == null) {
+            hintSession = runCatching {
+                getSystemService(android.os.PerformanceHintManager::class.java)
+                    ?.createHintSession(intArrayOf(android.os.Process.myTid()), targetNs)
+            }.getOrNull()
+            lastHintTargetNs = targetNs
+            return
+        }
+        if (targetNs != lastHintTargetNs) {
+            lastHintTargetNs = targetNs
+            runCatching { hintSession?.updateTargetWorkDuration(targetNs) }
+        }
     }
 
     /**
@@ -1069,9 +1136,19 @@ class IslandService : AccessibilityService() {
         handler.removeCallbacks(touchSettle)
         touchSettleScheduled = false
         runCatching { displays?.unregisterDisplayListener(displayListener) }
+        if (Build.VERSION.SDK_INT >= 29) {
+            thermalListener?.let { l -> runCatching { power?.removeThermalStatusListener(l) } }
+        }
+        IslandBus.thermalThrottled.value = false
+        IslandBus.thermalSevere.value = false
+        IslandBus.fxActive.value = false
+        runCatching { hintSession?.close() }
+        hintSession = null
+        lastHintTargetNs = 0L
         IslandBus.egg.value = false
         overlayContentVisible = true
         backdropMoving = false
+        lastRequestedFrameRate = Float.NaN
         setTiltEnabled(false)
         IslandBus.serviceRunning.value = false
         IslandBus.displayState.value = Display.STATE_UNKNOWN
@@ -1181,3 +1258,10 @@ internal fun shouldSampleGlassTilt(
     reduceEffects: Boolean,
     screenOn: Boolean,
 ): Boolean = visible && contentVisible && liquidGlass && enabled && !reduceEffects && screenOn
+
+internal fun requestedOverlayFrameRate(moving: Boolean, fxActive: Boolean, fxFps: Int): Float = when {
+    moving -> 120f
+    fxActive && fxFps > 0 -> fxFps.toFloat()
+    fxActive -> 60f
+    else -> 0f
+}

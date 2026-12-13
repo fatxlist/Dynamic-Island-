@@ -805,3 +805,34 @@ internal fun IslandSettings.withCalibrationHeight(value: Int): IslandSettings {
     val top = Math.floorDiv(nextTop, 2)
     return resized.copy(offsetY = top / 10, fineOffsetY = top, sizeCenterRemainder = nextTop - 2 * top)
 }
+
+internal fun IslandSettings.fittedToCutout(
+    cutoutLeftPx: Int,
+    cutoutTopPx: Int,
+    cutoutRightPx: Int,
+    cutoutBottomPx: Int,
+    screenWidthPx: Int,
+    density: Float,
+): IslandSettings {
+    if (density <= 0f || screenWidthPx <= 0 || cutoutRightPx <= cutoutLeftPx || cutoutBottomPx <= cutoutTopPx) return this
+    val cwDp = (cutoutRightPx - cutoutLeftPx) / density
+    val chDp = (cutoutBottomPx - cutoutTopPx) / density
+    val centerOffsetDp = ((cutoutLeftPx + cutoutRightPx) / 2f - screenWidthPx / 2f) / density
+    val targetHeightDp = (chDp + 4f).coerceIn(28f, 44f)
+    val targetTopDp = ((cutoutTopPx + cutoutBottomPx) / 2f / density - targetHeightDp / 2f).coerceIn(0f, 80f)
+    val targetWidthDp = maxOf(104f, cwDp * 3.2f).coerceIn(90f, 160f)
+    val fineW = (targetWidthDp * 10f).roundToInt().coerceIn(500, 4000)
+    val fineH = (targetHeightDp * 10f).roundToInt().coerceIn(180, 900)
+    val fineX = (centerOffsetDp * 10f).roundToInt().coerceIn(-2000, 2000)
+    val fineY = (targetTopDp * 10f).roundToInt().coerceIn(-100, 1200)
+    val gap = (cwDp + 8f).roundToInt().coerceIn(24, 56)
+    return copy(
+        notch = false,
+        width = fineW / 10, fineWidth = fineW,
+        height = fineH / 10, fineHeight = fineH,
+        offsetX = fineX / 10, fineOffsetX = fineX,
+        offsetY = fineY / 10, fineOffsetY = fineY,
+        sizeCenterRemainder = 0,
+        cameraGap = gap,
+    )
+}

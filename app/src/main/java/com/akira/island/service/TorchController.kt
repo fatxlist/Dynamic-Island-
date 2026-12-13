@@ -22,6 +22,9 @@ import com.akira.island.core.TorchState
 class TorchController(context: Context) {
     private val cm = context.getSystemService(CameraManager::class.java)
     private val states = HashMap<String, Boolean>()
+    private val cachedMaxStrength = HashMap<String, Int>()
+    private var cachedFlashCameraId: String? = null
+    private var lastStrengthLevel = 0
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collapseJob: Job? = null
@@ -44,7 +47,15 @@ class TorchController(context: Context) {
             states.filterValues { it }.keys.forEach { id -> runCatching { cm.setTorchMode(id, false) } }
         }
         Controls.torchOn = {
-            flashCamera()?.let { id -> runCatching { cm.setTorchMode(id, true) } }
+            flashCamera()?.let { id ->
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lastStrengthLevel > 1) {
+                        cm.turnOnTorchWithStrengthLevel(id, lastStrengthLevel)
+                    } else {
+                        cm.setTorchMode(id, true)
+                    }
+                }.onFailure { runCatching { cm.setTorchMode(id, true) } }
+            }
         }
         Controls.torchLevel = { level ->
             val id = IslandBus.torch.value.cameraId
@@ -63,12 +74,12 @@ class TorchController(context: Context) {
         IslandBus.torch.value = TorchState()
     }
 
-    private fun flashCamera(): String? = cm?.let { m ->
+    private fun flashCamera(): String? = cachedFlashCameraId ?: cm?.let { m ->
         runCatching {
             m.cameraIdList.firstOrNull { id ->
                 m.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
-        }.getOrNull()
+        }.getOrNull()?.also { cachedFlashCameraId = it }
     }
 
     private fun publish() {
@@ -82,9 +93,12 @@ class TorchController(context: Context) {
         var max = 1
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
-                max = cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                max = cachedMaxStrength.getOrPut(id) {
+                    cm.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                }
                 level = cm.getTorchStrengthLevel(id)
+                lastStrengthLevel = level
             }
         }
         IslandBus.torch.value = TorchState(true, id, level, max)

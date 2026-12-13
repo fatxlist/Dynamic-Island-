@@ -91,8 +91,12 @@ internal fun ambientColorsFromTint(argb: Int): IntArray {
 @Stable
 class AmbientGlow {
     private val count = AMBIENT_GRID * AMBIENT_GRID
-    private val bitmap: Bitmap = Bitmap.createBitmap(AMBIENT_GRID, AMBIENT_GRID, Bitmap.Config.ARGB_8888)
-    private val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    private val fromBitmap: Bitmap = Bitmap.createBitmap(AMBIENT_GRID, AMBIENT_GRID, Bitmap.Config.ARGB_8888)
+    private val toBitmap: Bitmap = Bitmap.createBitmap(AMBIENT_GRID, AMBIENT_GRID, Bitmap.Config.ARGB_8888)
+    private val fromShader = BitmapShader(fromBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    private val toShader = BitmapShader(toBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    private val bitmap: Bitmap by lazy { Bitmap.createBitmap(AMBIENT_GRID, AMBIENT_GRID, Bitmap.Config.ARGB_8888) }
+    private val shader: BitmapShader by lazy { BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
     private val matrix = android.graphics.Matrix()
     private var from: IntArray? = null
     private var to: IntArray? = null
@@ -108,8 +112,11 @@ class AmbientGlow {
     /** Переходит к цветам другой обложки, начиная с того, что видно прямо сейчас. */
     fun retarget(colors: IntArray) {
         val current = to
-        from = if (current == null) colors else mix(progress).copyOf()
+        val startColors = if (current == null) colors else mix(progress).copyOf()
+        from = startColors
         to = colors
+        fromBitmap.setPixels(startColors, 0, AMBIENT_GRID, 0, 0, AMBIENT_GRID, AMBIENT_GRID)
+        toBitmap.setPixels(colors, 0, AMBIENT_GRID, 0, 0, AMBIENT_GRID, AMBIENT_GRID)
         progress = 0f
         applied = -1f
         ready = true
@@ -156,10 +163,10 @@ class AmbientGlow {
     @RequiresApi(33)
     fun gpuBrush(size: Size, corner: Float, notch: Boolean, reach: Float, peak: Float, falloff: Float): ShaderBrush? {
         val runtime = gpuShader ?: return null
-        refresh()
         matrix.setScale((size.width + 2 * reach) / AMBIENT_GRID, (size.height + 2 * reach) / AMBIENT_GRID)
-        shader.setLocalMatrix(matrix)
-        runtime.configure(size, corner, notch, reach, peak, falloff, shader)
+        fromShader.setLocalMatrix(matrix)
+        toShader.setLocalMatrix(matrix)
+        runtime.configure(size, corner, notch, reach, peak, falloff, fromShader, toShader, progress.coerceIn(0f, 1f))
         return runtime
     }
 }
@@ -202,8 +209,8 @@ internal class SolidGlowShader : ShaderBrush() {
         GLOW_SDF_BODY + """
             uniform float4 tint;
             half4 main(float2 xy) {
-                float a = sdfAlpha(xy);
-                return half4(tint.rgb * a, a);
+                half a = half(sdfAlpha(xy));
+                return half4(half3(tint.rgb) * a, a);
             }
         """,
     )
@@ -224,11 +231,11 @@ internal class SolidGlowShader : ShaderBrush() {
 @RequiresApi(33)
 internal class AmbientGlowShader : ShaderBrush() {
     private val runtime = RuntimeShader(
-        "uniform shader ambient;\n" + GLOW_SDF_BODY + """
+        "uniform shader ambientFrom;\nuniform shader ambientTo;\nuniform float progress;\n" + GLOW_SDF_BODY + """
             half4 main(float2 xy) {
-                float a = sdfAlpha(xy);
-                if (a <= 0.0005) return half4(0.0);
-                half4 c = ambient.eval(xy);
+                half a = half(sdfAlpha(xy));
+                if (a <= half(0.0005)) return half4(0.0);
+                half4 c = mix(ambientFrom.eval(xy), ambientTo.eval(xy), half(progress));
                 return half4(c.rgb * a, a);
             }
         """,
@@ -236,14 +243,26 @@ internal class AmbientGlowShader : ShaderBrush() {
 
     override fun createShader(size: Size): Shader = runtime
 
-    fun configure(size: Size, corner: Float, notch: Boolean, reach: Float, peak: Float, falloff: Float, ambient: Shader) {
+    fun configure(
+        size: Size,
+        corner: Float,
+        notch: Boolean,
+        reach: Float,
+        peak: Float,
+        falloff: Float,
+        ambientFrom: Shader,
+        ambientTo: Shader,
+        progress: Float,
+    ) {
         runtime.setFloatUniform("boxSize", size.width, size.height)
         runtime.setFloatUniform("corner", corner)
         runtime.setFloatUniform("notch", if (notch) 1f else 0f)
         runtime.setFloatUniform("reach", reach)
         runtime.setFloatUniform("peak", peak)
         runtime.setFloatUniform("falloff", falloff)
-        runtime.setInputShader("ambient", ambient)
+        runtime.setFloatUniform("progress", progress)
+        runtime.setInputShader("ambientFrom", ambientFrom)
+        runtime.setInputShader("ambientTo", ambientTo)
     }
 }
 

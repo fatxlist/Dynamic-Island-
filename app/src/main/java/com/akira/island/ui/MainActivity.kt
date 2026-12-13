@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -114,6 +116,7 @@ import com.akira.island.ui.screens.TestsScreen
 import com.akira.island.ui.setup.SetupScreen
 import com.akira.island.service.KeepAliveService
 import com.akira.island.update.UpdateChecker
+import kotlinx.coroutines.CancellationException
 
 enum class Screen {
     CARDS, EVENTS, GESTURES, LYRICS, SIZE, COLORS, PLAYER_LOOK, PLAYER_CAPSULE, INSTRUCTION, ABOUT, DIAG, LOOK, ANIM, EFFECTS, BANNERS,
@@ -186,6 +189,7 @@ private fun AppRoot(launcherSettingsRequest: Int) {
     var forward by remember { mutableStateOf(true) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var bottomBarHeight by remember { mutableStateOf(0.dp) }
+    var backProgress by remember { mutableFloatStateOf(0f) }
     val open: (Screen) -> Unit = {
         forward = true
         stack = stack + it
@@ -194,7 +198,15 @@ private fun AppRoot(launcherSettingsRequest: Int) {
         forward = false
         stack = stack.dropLast(1)
     }
-    BackHandler(enabled = stack.isNotEmpty(), onBack = back)
+    PredictiveBackHandler(enabled = stack.isNotEmpty()) { events ->
+        try {
+            events.collect { event -> backProgress = event.progress.coerceIn(0f, 1f) }
+            backProgress = 0f
+            back()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
     LaunchedEffect(launcherSettingsRequest) {
         if (launcherSettingsRequest > 0) {
             tab = 3
@@ -213,6 +225,16 @@ private fun AppRoot(launcherSettingsRequest: Int) {
             val key = stack.lastOrNull()?.name ?: "tab$tab"
             AnimatedContent(
                 targetState = key,
+                modifier = Modifier.graphicsLayer {
+                    val p = backProgress
+                    if (p > 0f) {
+                        val s = 1f - 0.045f * p
+                        scaleX = s
+                        scaleY = s
+                        translationX = size.width * 0.06f * p
+                        alpha = 1f - 0.15f * p
+                    }
+                },
                 transitionSpec = {
                     if (targetState.startsWith("tab") && initialState.startsWith("tab")) {
                         fadeIn(tween(220)) togetherWith fadeOut(tween(120))

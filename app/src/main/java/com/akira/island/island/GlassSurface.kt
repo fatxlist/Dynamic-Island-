@@ -164,18 +164,32 @@ fun Modifier.glassSurface(
             val softwareBody = base.copy(alpha = base.alpha * density)
             val softwareEdge = Color.White.copy(alpha = 0.22f)
             val softwareStroke = Stroke(width = optics.lip)
+            val originAligned = when (outline) {
+                is Outline.Rounded -> outline.roundRect.let {
+                    it.left == 0f && it.top == 0f && it.right == w && it.bottom == h
+                }
+                is Outline.Rectangle -> outline.rect.let {
+                    it.left == 0f && it.top == 0f && it.right == w && it.bottom == h
+                }
+                is Outline.Generic -> false
+            }
             return@drawWithCache onDrawWithContent {
                 if (optics.valid) {
                     val direction = tilt()
                     optics.update(direction.x, direction.y, sheen())
-                    clipPath(path) {
-                        if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-                            lens.update(optics)
-                            drawRect(lens)
-                        } else {
-                            // Bitmap/software canvases cannot draw RuntimeShader.
-                            drawRect(softwareBody)
-                            drawOutline(outline, softwareEdge, style = softwareStroke)
+                    if (drawContext.canvas.nativeCanvas.isHardwareAccelerated && originAligned) {
+                        lens.update(optics)
+                        drawRect(lens)
+                    } else {
+                        clipPath(path) {
+                            if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                                lens.update(optics)
+                                drawRect(lens)
+                            } else {
+                                // Bitmap/software canvases cannot draw RuntimeShader.
+                                drawRect(softwareBody)
+                                drawOutline(outline, softwareEdge, style = softwareStroke)
+                            }
                         }
                     }
                 }
@@ -295,38 +309,40 @@ internal class GlassLensShader : ShaderBrush() {
                 float2 corner = max(q, 0.0);
                 float cornerLength = length(corner);
                 float distance = cornerLength + min(max(q.x, q.y), 0.0) - radius;
+                if (distance >= 0.5) return half4(0.0);
+                half edgeMask = half(smoothstep(0.5, -0.5, distance));
                 float depth = -distance;
                 if (depth >= bevel && depth >= edgeWidth) return half4(interior);
-                float2 edgeNormal = cornerLength > 0.001 ? corner / cornerLength
-                    : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
-                edgeNormal *= float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-                float wall = 1.0 - smoothstep(0.0, bevel, max(-distance, 0.0));
-                float lip = 1.0 - smoothstep(0.0, edgeWidth, max(-distance, 0.0));
-                float slope = wall * 0.97;
-                float3 normal = float3(edgeNormal * slope, sqrt(max(1.0 - slope * slope, 0.0)));
-                float3 light = lightVector;
-                float facing = max(dot(normal, light), 0.0);
-                float grazing = 1.0 - normal.z;
-                float fresnel = 0.025 + 0.975 * grazing * grazing * grazing;
+                half2 edgeNormal = half2(cornerLength > 0.001 ? corner / cornerLength
+                    : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0)));
+                edgeNormal *= half2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+                half wall = half(1.0 - smoothstep(0.0, bevel, max(depth, 0.0)));
+                half lip = half(1.0 - smoothstep(0.0, edgeWidth, max(depth, 0.0)));
+                half slope = wall * half(0.97);
+                half3 normal = half3(edgeNormal * slope, sqrt(max(half(1.0) - slope * slope, half(0.0))));
+                half3 light = half3(lightVector);
+                half facing = max(dot(normal, light), half(0.0));
+                half grazing = half(1.0) - normal.z;
+                half fresnel = half(0.025) + half(0.975) * grazing * grazing * grazing;
                 // Snell's law for the light ray (air -> glass, refractive index 1.46).
-                float3 bentLight = refract(-light, normal, 0.68493);
-                float focus = max(dot(edgeNormal, -light.xy), 0.0);
-                float inner = smoothstep(0.08, 0.38, wall) * (1.0 - smoothstep(0.55, 0.96, wall));
-                float caustic = inner * focus * focus * (0.3 + 0.7 * abs(bentLight.z));
-                float specular = facing * facing; specular *= specular * specular;
-                float streak = 1.0 - smoothstep(0.0, 0.5,
-                    abs((xy.x - sweep.x) / max(sweep.y, 1.0) + xy.y * sweep.z / max(sweep.y * sweep.y, 1.0)));
-                float reflection = clamp(fresnel * (0.20 + specular * 0.60)
-                    + wall * specular * 0.36 + caustic * 0.34 + lip * (0.22 + specular * 0.45)
-                    + streak * wall * sweep.w * 0.24, 0.0, 0.86);
-                float dispersion = wall * (1.0 - wall) * 0.12;
-                float3 shine = mix(float3(1.0, 0.98, 0.95), float3(0.72, 0.86, 1.0), focus);
-                shine += float3(dispersion, 0.0, -dispersion) * edgeNormal.x;
-                float shadow = inner * (1.0 - focus) * 0.045;
-                float alpha = tint.a + (1.0 - tint.a) * reflection;
-                float3 rgb = tint.rgb * tint.a * (1.0 - reflection) * (1.0 - shadow)
-                    + clamp(shine, 0.0, 1.0) * reflection;
-                return half4(rgb, alpha);
+                half3 bentLight = refract(-light, normal, half(0.68493));
+                half focus = max(dot(edgeNormal, -light.xy), half(0.0));
+                half inner = half(smoothstep(half(0.08), half(0.38), wall)) * (half(1.0) - half(smoothstep(half(0.55), half(0.96), wall)));
+                half caustic = inner * focus * focus * (half(0.3) + half(0.7) * abs(bentLight.z));
+                half specular = facing * facing; specular *= specular * specular;
+                half streak = half(1.0 - smoothstep(0.0, 0.5,
+                    abs((xy.x - sweep.x) / max(sweep.y, 1.0) + xy.y * sweep.z / max(sweep.y * sweep.y, 1.0))));
+                half reflection = clamp(fresnel * (half(0.20) + specular * half(0.60))
+                    + wall * specular * half(0.36) + caustic * half(0.34) + lip * (half(0.22) + specular * half(0.45))
+                    + streak * wall * half(sweep.w) * half(0.24), half(0.0), half(0.86));
+                half dispersion = wall * (half(1.0) - wall) * half(0.12);
+                half3 shine = mix(half3(1.0, 0.98, 0.95), half3(0.72, 0.86, 1.0), focus);
+                shine += half3(dispersion, half(0.0), -dispersion) * edgeNormal.x;
+                half shadow = inner * (half(1.0) - focus) * half(0.045);
+                half alpha = half(tint.a) + (half(1.0) - half(tint.a)) * reflection;
+                half3 rgb = half3(tint.rgb) * half(tint.a) * (half(1.0) - reflection) * (half(1.0) - shadow)
+                    + clamp(shine, half(0.0), half(1.0)) * reflection;
+                return half4(rgb * edgeMask, alpha * edgeMask);
             }
         """
     }
@@ -370,8 +386,8 @@ internal class OutsideShadowShader : ShaderBrush() {
                 if (dOrig <= 0.0) return half4(0.0);
                 float dShift = roundedSdf(float2(xy.x, xy.y - yOffset));
                 if (dShift >= radius) return half4(0.0);
-                float t = 1.0 - clamp(max(dShift, 0.0) / max(radius, 0.001), 0.0, 1.0);
-                float a = 0.205 * t * t * t * smoothstep(0.0, 1.0, dOrig);
+                half t = half(1.0 - clamp(max(dShift, 0.0) / max(radius, 0.001), 0.0, 1.0));
+                half a = half(0.205) * t * t * t * half(smoothstep(0.0, 1.0, dOrig));
                 return half4(0.0, 0.0, 0.0, a);
             }
         """

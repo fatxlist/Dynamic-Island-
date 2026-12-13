@@ -91,6 +91,9 @@ object IslandBus {
     val screenOn = MutableStateFlow(true)
     internal val displayState = MutableStateFlow(Display.STATE_UNKNOWN)
     internal val screenWakeRevision = MutableStateFlow(0L)
+    internal val fxActive = MutableStateFlow(false)
+    internal val thermalThrottled = MutableStateFlow(false)
+    internal val thermalSevere = MutableStateFlow(false)
     /** Включено энергосбережение Android — с «Экономией заряда» остров без живых эффектов */
     val powerSave = MutableStateFlow(false)
     /** Телефон заблокирован PIN-кодом, графическим ключом или паролем: тексты сообщений и кнопки скрыты */

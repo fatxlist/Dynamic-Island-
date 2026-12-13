@@ -217,6 +217,8 @@ object NotificationParser {
     private val clockExtraKeys = arrayOf(
         Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_BIG_TEXT,
     )
+    @Volatile private var lastNowPlaying: String? = null
+    @Volatile private var nowPlayingKey: String? = null
     private data class RecorderLayout(val status: String?, val elapsedMs: Long?)
 
     /** Returns false when this notification is excluded from all island activity routing. */
@@ -378,6 +380,23 @@ object NotificationParser {
             // Уведомление об оплате из банка — «Оплачено» с галочкой, а не карточка сообщения
             if (!PayMonitor.onNotification(context, sbn)) Messages.maybeShow(service, sbn, appLabel(context, sbn.packageName))
         }
+        if (!initial && call == null && !isMedia && SettingsRepo.current.cardMedia && IslandBus.media.value == null) {
+            val song = parsePixelNowPlaying(sbn.packageName, ongoing, title)
+            if (song != null && song != lastNowPlaying) {
+                lastNowPlaying = song
+                nowPlayingKey = sbn.key
+                IslandBus.post(
+                    com.akira.island.core.Notice(
+                        title = "",
+                        state = song,
+                        icon = com.akira.island.island.Ios.load(context, com.akira.island.R.drawable.ios_musical_notes),
+                        tint = com.akira.island.core.Tints.Lavender,
+                        style = com.akira.island.core.NoticeStyle.PILL,
+                        openPkg = sbn.packageName,
+                    ),
+                )
+            }
+        }
         return true
     }
 
@@ -515,6 +534,10 @@ object NotificationParser {
         runCatching { ex.getParcelable<PendingIntent>(key) }.getOrNull()
 
     fun onRemoved(key: String) {
+        if (key == nowPlayingKey) {
+            nowPlayingKey = null
+            lastNowPlaying = null
+        }
         Messages.forget(key)
         // Прочитали в самом приложении — из «Истории уведомлений» уходит, а плашка, которую держат дольше, — тоже
         Inbox.remove(key)
@@ -642,3 +665,9 @@ private val LeaveWords = listOf(
     "disconnect", "leave", "отключ", "выйти", "покинуть", "putus", "keluar", "tinggalkan", "desconectar", "sair", "ажырату", "шығу",
     "trennen", "verlassen", "quitter", "salir",
 )
+
+internal fun parsePixelNowPlaying(pkg: String, ongoing: Boolean, title: String?): String? {
+    if (pkg != "com.google.android.as" || !ongoing) return null
+    val cleaned = title?.trim()?.takeIf { it.length in 3..120 } ?: return null
+    return cleaned.takeIf { " by " in it || " — " in it || " - " in it || " • " in it }
+}

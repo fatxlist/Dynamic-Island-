@@ -214,7 +214,7 @@ data class StopwatchState(val startedAt: Long?, val accumulated: Long) {
 }
 
 @Immutable
-data class BatteryInfo(
+data class BatteryInfo @JvmOverloads constructor(
     val level: Int = -1,
     val charging: Boolean = false,
     /** Ток и напряжение аккумулятора, если устройство отдаёт их через BatteryManager. */
@@ -226,6 +226,7 @@ data class BatteryInfo(
     val remainingMs: Long? = null,
     /** True only for an approximate rate observed during this charging session. */
     val remainingApproximate: Boolean = false,
+    val chargeLimited: Boolean = false,
 )
 
 internal const val CHARGING_WAVE_MS = 1_050

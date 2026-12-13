@@ -589,10 +589,12 @@ class SystemEvents(private val context: Context) {
         lastRemainingMs = remaining
         val fallback = if (s.adaptiveChargeEta) chargeEta.observe(SystemClock.elapsedRealtime(), level,
             charging, plugged, remaining) else { chargeEta.reset(); null }
+        val chargeLimited = isChargeLimited(plugged, status, level)
         IslandBus.battery.value = BatteryInfo(level, charging, current, voltage,
             if (current != null && voltage != null) current * voltage / 1000f else null,
             remaining ?: fallback?.remainingMs,
-            remainingApproximate = remaining == null && fallback?.source == com.akira.island.core.ChargeEtaSource.OBSERVED)
+            remainingApproximate = remaining == null && fallback?.source == com.akira.island.core.ChargeEtaSource.OBSERVED,
+            chargeLimited = chargeLimited)
 
         if (charging || level > LOW_BATTERY_THRESHOLD) {
             lowWarned = false
@@ -640,3 +642,6 @@ internal fun batterySampleIntervalMs(
     adaptiveEta -> 60_000L
     else -> 0L
 }
+
+internal fun isChargeLimited(plugged: Int, status: Int, level: Int): Boolean =
+    plugged != 0 && status == BatteryManager.BATTERY_STATUS_NOT_CHARGING && level in 79..81

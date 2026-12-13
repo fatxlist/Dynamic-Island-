@@ -18,6 +18,9 @@ android {
         versionCode = ciVersionCode ?: 53
         versionName = if (ciVersionSuffix != null) "1.7.4-$ciVersionSuffix" else "1.7.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     // Ключ подписи в репозитории не хранится: релизный APK собирается без подписи,

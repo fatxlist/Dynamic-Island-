@@ -58,6 +58,7 @@ internal class IslandBackdropBlur(private val context: Context, private val pare
     private val actualLoc = IntArray(2)
     private val targetRect = Rect()
     private var needsAlign = false
+    private var biasCalibrated = false
     private fun setBlurRadius(window: android.view.Window, radius: Int) {
         if (Build.VERSION.SDK_INT >= 31 && appliedBlurRadius != radius) {
             window.setBackgroundBlurRadius(radius)
@@ -79,8 +80,9 @@ internal class IslandBackdropBlur(private val context: Context, private val pare
             if (dx == 0 && dy == 0 && sized) {
                 setBlurRadius(w, requestedBlurRadius())
                 needsAlign = false
+                biasCalibrated = true
             } else {
-                setBlurRadius(w, 0)
+                if (!biasCalibrated) setBlurRadius(w, 0)
                 if (corrections++ < 2) w.attributes = w.attributes.apply {
                     x += dx; y += dy; width = bounds.width(); height = bounds.height()
                 } else {
@@ -97,6 +99,7 @@ internal class IslandBackdropBlur(private val context: Context, private val pare
             render()
         }
         override fun onViewDetachedFromWindow(v: View) {
+            biasCalibrated = false
             runCatching { dialog?.dismiss() }; dialog = null
         }
     }
@@ -198,6 +201,7 @@ internal class IslandBackdropBlur(private val context: Context, private val pare
     override fun close() {
         if (closed) return
         closed = true
+        biasCalibrated = false
         parent.removeOnAttachStateChangeListener(attach)
         if (Build.VERSION.SDK_INT >= 31 && listening) runCatching { manager.removeCrossWindowBlurEnabledListener(listener) }
         runCatching { dialog?.dismiss() }; dialog = null

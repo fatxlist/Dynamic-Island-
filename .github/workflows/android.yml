@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: ["claude/android-dynamic-island-yrzsvq", "main"]
+    branches: ["claude/android-dynamic-island-yrzsvq", "main", "pixel10"]
   workflow_dispatch:
 
 concurrency:

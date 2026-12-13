@@ -1,8 +1,10 @@
 package com.akira.island.ui.screens
 
+import android.os.Build
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.akira.island.data.fittedToCutout
 import com.akira.island.data.withCalibrationHeight
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -36,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.akira.island.core.IslandBus
 import com.akira.island.core.tr
@@ -44,6 +48,7 @@ import com.akira.island.data.NewFeature
 import com.akira.island.data.SettingsRepo
 import com.akira.island.island.rememberHaptic
 import com.akira.island.ui.Group
+import com.akira.island.ui.GroupItem
 import com.akira.island.ui.GroupStepSlider
 import com.akira.island.ui.GroupToggle
 import com.akira.island.ui.IconAction
@@ -63,6 +68,8 @@ fun SizeScreen(onBack: () -> Unit) {
     val s by SettingsRepo.state.collectAsState()
     val original = remember { SettingsRepo.current }
     val haptic = rememberHaptic()
+    val view = LocalView.current
+    val density = LocalDensity.current.density
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -114,11 +121,31 @@ fun SizeScreen(onBack: () -> Unit) {
                     set { if (notch) copy(notchOffsetY = v / 10, fineNotchOffsetY = v) else copy(offsetY = v / 10, fineOffsetY = v, sizeCenterRemainder = 0) }
                 }
                 GroupToggle(
-                    Pos.Last, Icons.Rounded.WaterDrop, tr("Как вырез", "Like a notch"),
+                    Pos.Middle, Icons.Rounded.WaterDrop, tr("Как вырез", "Like a notch"),
                     tr("Для камеры-капли: остров прилегает к верху экрана и закрывает вырез",
                         "For a waterdrop camera: the island sits against the top of the screen and covers the notch"),
                     s.notch, color = Tile.Teal,
                 ) { v -> set { copy(notch = v) } }
+                GroupItem(
+                    Pos.Last, Icons.Rounded.Straighten, tr("По камере", "Fit camera"),
+                    tr("Выровнять размер и отступы по физическому вырезу экрана",
+                        "Align capsule size and offsets to the physical display cutout"),
+                    color = Tile.Blue,
+                    onClick = {
+                        val cutout = if (Build.VERSION.SDK_INT >= 28) {
+                            view.rootWindowInsets?.displayCutout?.boundingRects?.firstOrNull { !it.isEmpty }
+                        } else null
+                        if (cutout != null) {
+                            haptic()
+                            set {
+                                fittedToCutout(
+                                    cutout.left, cutout.top, cutout.right, cutout.bottom,
+                                    view.resources.displayMetrics.widthPixels, density,
+                                )
+                            }
+                        }
+                    },
+                )
             }
             SectionHeader(tr("Размер", "Size"))
             Group {

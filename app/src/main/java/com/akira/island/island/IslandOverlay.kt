@@ -708,6 +708,9 @@ internal fun IslandBody(
     val preview = LocalIslandPreview.current
     val context = LocalContext.current
     val haptic = rememberHaptic()
+    val expandHaptic = rememberHaptic(HapticKind.EXPAND)
+    val collapseHaptic = rememberHaptic(HapticKind.COLLAPSE)
+    val tickHaptic = rememberHaptic(HapticKind.TICK)
     val currentActivities by rememberUpdatedState(getActivities)
     val scope = rememberCoroutineScope()
     val conf = LocalConfiguration.current
@@ -980,12 +983,12 @@ internal fun IslandBody(
                         when {
                             !isExpanded && vertical && dy > threshold && settings.swipeExpand && !act.transient &&
                                 (act !is Act.Idle || settings.idleExpand) -> {
-                                haptic()
+                                expandHaptic()
                                 Controls.expand(act.expansionTarget)
                             }
                             isExpanded && collapseSwipe(dx, dy, threshold,
                                 if (settings.expandStyle == ExpandStyle.SOFT) rotation else 0) -> {
-                                haptic()
+                                collapseHaptic()
                                 Controls.collapse()
                             }
                             // Смахнуть уведомление вверх, как баннер на iPhone. Порог полный, чтобы палец,
@@ -994,7 +997,7 @@ internal fun IslandBody(
                             !isExpanded && vertical && dy < -threshold && act is Act.NoticeA -> {
                                 val key = act.n.message?.key
                                 if (key != null && com.akira.island.service.NotifListener.canDismiss(key)) {
-                                    haptic()
+                                    collapseHaptic()
                                     com.akira.island.service.NotifListener.dismiss(key)
                                 } else {
                                     IslandBus.notice.value = null
@@ -1004,7 +1007,7 @@ internal fun IslandBody(
                             !isExpanded && vertical && dy < -threshold && act is Act.PayA -> PayMonitor.clearReady()
                             // И входящий звонок, если не хочется отвечать: звонок идёт дальше, но остров свободен
                             !isExpanded && vertical && dy < -threshold && act is Act.CallA && act.c.incoming -> {
-                                haptic()
+                                collapseHaptic()
                                 Controls.hideIncomingCall()
                             }
                             !isExpanded && !vertical && abs(dx) > side && settings.swipeActivities -> {
@@ -1016,7 +1019,7 @@ internal fun IslandBody(
                                 }
                             }
                             !isExpanded && !vertical && abs(dx) > side && act is Act.MediaA && settings.swipeTracks -> {
-                                haptic()
+                                tickHaptic()
                                 // Как в ПК-версии: толкнуть влево — следующий трек
                                 if (dx < 0) Controls.next(act.m.pkg) else Controls.prev(act.m.pkg)
                             }
@@ -1308,7 +1311,8 @@ private fun glowBreath(timeMs: Long): Float =
 
 @Composable
 private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
-    val haptic = rememberHaptic()
+    val haptic = rememberHaptic(HapticKind.EXPAND)
+    val pinHaptic = rememberHaptic(HapticKind.TICK)
     val previewTilt = LocalGlassTilt.current
     val tilt = if (s.liquidGlass && !s.reduceEffects && previewTilt == null) IslandBus.glassTilt.collectAsState()
         else remember { mutableStateOf(com.akira.island.core.GlassTilt.Zero) }
@@ -1335,7 +1339,7 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
                         when {
                             abs(dx) >= abs(dy) && towardCenter > inward &&
                                 !target.transient && target !is Act.AlarmA && target.expansionTarget == target.id -> {
-                                haptic()
+                                pinHaptic()
                                 IslandBus.pinnedActivity.value = target.id
                                 if (!IslandBus.expanded.value) IslandBus.focus.value = null
                             }
