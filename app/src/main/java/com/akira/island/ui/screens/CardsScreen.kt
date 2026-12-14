@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Downloading
@@ -26,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import com.akira.island.R
+import com.akira.island.core.tr
 import com.akira.island.island.ALARM_LEAD_MS
 import com.akira.island.island.NetworkRateExample
 import com.akira.island.data.IslandSettings
@@ -138,6 +140,16 @@ fun CardsScreen(onBack: () -> Unit, onInstruction: () -> Unit) {
                 GroupToggle(Pos.Last, Icons.Rounded.AutoAwesome, strings.getString(R.string.cards_live_banner),
                     null, s.liveBanner, color = Tile.Teal) { set { copy(liveBanner = it) } }
             }
+        }
+
+        SectionHeader(tr("Интеграции", "Integrations"))
+        Group {
+            GroupToggle(Pos.First, Icons.Rounded.AutoAwesome, "Gemini",
+                tr("Сессии Gemini Live и встроенный чат в острове", "Gemini Live sessions and embedded island chat"),
+                s.cardGemini, color = Tile.Blue) { set { copy(cardGemini = it) } }
+            GroupToggle(Pos.Last, Icons.Rounded.Schedule, tr("Pairly — расписание пар", "Pairly — class schedule"),
+                tr("Текущая пара, обратный отсчёт, замены и быстрые действия", "Current class, countdown, schedule changes and quick actions"),
+                s.cardPairly, color = Tile.Indigo) { set { copy(cardPairly = it) } }
         }
 
         SectionHeader(strings.getString(R.string.cards_surprises))

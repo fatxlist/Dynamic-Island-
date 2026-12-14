@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
@@ -68,7 +70,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.WifiTethering
+import com.akira.island.core.GeminiChatStatus
+import com.akira.island.gemini.GeminiController
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
@@ -316,6 +321,9 @@ fun IslandOverlay(
     }
     // Смахнутый входящий не показываем, пока звонит (сбрасывает служба, когда звонить перестали)
     val callHidden by IslandBus.callHidden.collectAsState()
+    val geminiLive by IslandBus.geminiLive.collectAsState()
+    val geminiChat by IslandBus.geminiChat.collectAsState()
+    val pairly by IslandBus.pairly.collectAsState()
     val pulse by IslandBus.chargingPulse.collectAsState()
     val charging = chargingActivity(
         battery, sticky = s.cardCharging && !s.chargingBrief, expanded = expanded,
@@ -328,6 +336,7 @@ fun IslandOverlay(
         call, callHidden, notice, s, foreground, timer, payReady, torch,
         liveActive, stopwatch, chronoActive, media, progress, hotspot,
         charging, inbox, nextAlarm, alarmNow, focus, pinned,
+        geminiLive, geminiChat, pairly,
     ) {
         buildList {
             // Входящий звонок важнее всего, как на iPhone
@@ -345,9 +354,12 @@ fun IslandOverlay(
             // Оплата телефоном — пока ждём терминал, она главнее остального
             payReady?.let { persistent += Act.PayA(it) }
             if (call != null && !call.incoming) persistent += Act.CallA(call)
+            if (s.cardGemini && geminiChat.active) persistent += Act.GeminiChatA(geminiChat)
+            if (s.cardGemini && geminiLive != null) persistent += Act.GeminiLiveA(geminiLive!!)
             if (torch.on && s.cardTorch) persistent += Act.TorchA(torch)
             if (t != null && !t.ringing) persistent += Act.TimerA(t)
             if (s.cardLive) liveActive.maxByOrNull { it.postTime }?.let { persistent += Act.LiveA(it) }
+            if (s.cardPairly && pairly != null) persistent += Act.PairlyA(pairly!!)
             stopwatch?.let { persistent += Act.StopwatchA(it) }
             chronoActive.filter { if (it.recording) s.cardRecording else s.cardTimer }
                 .maxByOrNull { it.postTime }?.let { persistent += Act.ChronoA(it) }
@@ -426,9 +438,12 @@ fun IslandOverlay(
     LaunchedEffect(focusGone) { if (focusGone) Controls.collapse() }
 
     // «Сворачивать раскрытый остров»: если его столько секунд не трогают, он сворачивается сам
-    LaunchedEffect(showExpanded, s.autoCollapseSec) {
+    LaunchedEffect(showExpanded, s.autoCollapseSec, geminiChat.inputActive, geminiChat.status) {
         val limit = s.autoCollapseSec * 1000L
         if (!showExpanded || limit <= 0) return@LaunchedEffect
+        if (IslandBus.isInputFocused || geminiChat.status == GeminiChatStatus.THINKING || geminiChat.status == GeminiChatStatus.STREAMING) {
+            return@LaunchedEffect
+        }
         val opened = SystemClock.elapsedRealtime()
         while (true) {
             val idle = SystemClock.elapsedRealtime() - maxOf(opened, IslandBus.lastTouch)
@@ -1220,6 +1235,7 @@ private val Act.expansionTarget: String get() = if (this is Act.ChargingA) Act.I
 private fun onTap(context: Context, act: Act, expanded: Boolean, s: IslandSettings) {
     if (expanded) {
         if (act is Act.MediaA && s.playerGradient) return
+        if (act is Act.GeminiChatA && (IslandBus.isInputFocused || act.c.status == GeminiChatStatus.THINKING || act.c.status == GeminiChatStatus.STREAMING)) return
 
         Controls.collapse()
         return
@@ -1291,6 +1307,7 @@ private fun perform(context: Context, action: TapAction, act: Act) {
         TapAction.SCROLL_TOP -> Unit // Handled above, including the idle island and transient cards.
         TapAction.NOTHING -> Unit
         TapAction.DISMISS_NOTIFICATION -> Unit
+        TapAction.LAUNCH_GEMINI -> GeminiController.triggerGemini(context)
     }
 }
 
@@ -1303,6 +1320,8 @@ private fun Act.surfaceAccent(): Color? = when (this) {
     is Act.TorchA -> Tints.Yellow
     is Act.ProgressA, is Act.HotspotA -> Tints.Blue
     is Act.LiveA -> liveTint(l.kind)
+    is Act.GeminiLiveA, is Act.GeminiChatA -> GeminiBlue
+    is Act.PairlyA -> p.accent
     else -> null
 }
 
@@ -1401,6 +1420,21 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
             is Act.HotspotA -> Icon(androidx.compose.material.icons.Icons.Rounded.WifiTethering,
                 tr("Точка доступа", "Hotspot"), tint = Tints.Blue, modifier = Modifier.size(inner))
             is Act.InboxA -> AppIcon(act.items.last().appIcon, inner, Ios.chatbubble, Tints.Blue)
+            is Act.GeminiLiveA -> Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.78f))
+            is Act.GeminiChatA -> if (act.c.status == GeminiChatStatus.THINKING || act.c.status == GeminiChatStatus.STREAMING) {
+                ProgressRing(null, GeminiBlue, Modifier.size(inner), stroke = 2.5.dp, animate = !s.reduceEffects)
+            } else {
+                Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.78f))
+            }
+            is Act.PairlyA -> {
+                ProgressRing(act.p.progress, act.p.accent, Modifier.size(inner), stroke = 2.5.dp)
+                Text(
+                    act.p.pairNumber.ifBlank { "П" },
+                    color = act.p.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold.island,
+                )
+            }
             else -> Unit
         }
     }

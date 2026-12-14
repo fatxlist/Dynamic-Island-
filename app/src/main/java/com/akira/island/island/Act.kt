@@ -6,9 +6,12 @@ import com.akira.island.core.InboxItem
 import com.akira.island.core.BatteryInfo
 import com.akira.island.core.CallInfo
 import com.akira.island.core.ChronoInfo
+import com.akira.island.core.GeminiChatState
+import com.akira.island.core.GeminiLiveState
 import com.akira.island.core.LiveInfo
 import com.akira.island.core.MediaInfo
 import com.akira.island.core.Notice
+import com.akira.island.core.PairlyInfo
 import com.akira.island.core.PayReady
 import com.akira.island.core.ProgressInfo
 import com.akira.island.core.StopwatchState
@@ -70,4 +73,14 @@ sealed class Act(val id: String, val transient: Boolean = false) {
     /** «История уведомлений»: прочитать позже — значки приложений в капсуле, список при раскрытии */
     @Immutable
     data class InboxA(val items: List<InboxItem>) : Act("inbox")
+    @Immutable
+    data class GeminiLiveA(val g: GeminiLiveState) : Act("gemini-live") {
+        override val pkg: String get() = g.pkg
+    }
+    @Immutable
+    data class GeminiChatA(val c: GeminiChatState) : Act("gemini-chat")
+    @Immutable
+    data class PairlyA(val p: PairlyInfo) : Act("pairly") {
+        override val pkg: String get() = p.pkg
+    }
 }

@@ -119,7 +119,7 @@ import com.akira.island.update.UpdateChecker
 import kotlinx.coroutines.CancellationException
 
 enum class Screen {
-    CARDS, EVENTS, GESTURES, LYRICS, SIZE, COLORS, PLAYER_LOOK, PLAYER_CAPSULE, INSTRUCTION, ABOUT, DIAG, LOOK, ANIM, EFFECTS, BANNERS,
+    CARDS, EVENTS, GESTURES, LYRICS, GEMINI, SIZE, COLORS, PLAYER_LOOK, PLAYER_CAPSULE, INSTRUCTION, ABOUT, DIAG, LOOK, ANIM, EFFECTS, BANNERS,
     PERMISSIONS, TESTS, NOTIFICATIONS, BEHAVIOR, PAYDIAG, KEEPALIVE, BANKS, NOTIF_APPS, NOTIF_DIAG, FONT, EXTRAS, SEARCH, LAUNCHER, SUPPORT,
 }
 
@@ -258,6 +258,7 @@ private fun AppRoot(launcherSettingsRequest: Int) {
                         Screen.EVENTS.name -> EventsScreen(back)
                         Screen.GESTURES.name -> GesturesScreen(back)
                         Screen.LYRICS.name -> LyricsScreen(back)
+                        Screen.GEMINI.name -> com.akira.island.ui.screens.GeminiScreen(back)
                         Screen.SIZE.name -> SizeScreen(back)
                         Screen.COLORS.name -> ColorsScreen(back)
                         Screen.PLAYER_LOOK.name -> PlayerAppearanceScreen(back)

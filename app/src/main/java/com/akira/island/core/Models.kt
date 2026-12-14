@@ -380,3 +380,71 @@ fun formatDuration(ms: Long): String {
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
+
+enum class GeminiLiveStatus { LISTENING, SPEAKING, PAUSED }
+
+@Immutable
+data class GeminiLiveState(
+    val key: String,
+    val pkg: String,
+    val title: String,
+    val subtitle: String,
+    val status: GeminiLiveStatus,
+    val startedAt: Long,
+    val postTime: Long,
+    val pauseOrMute: PendingIntent?,
+    val stop: PendingIntent?,
+    val open: PendingIntent?,
+    val icon: ImageBitmap?,
+)
+
+enum class GeminiChatStatus { IDLE, THINKING, STREAMING, DONE, ERROR }
+
+@Immutable
+data class GeminiChatState(
+    val active: Boolean = false,
+    val inputActive: Boolean = false,
+    val prompt: String = "",
+    val response: String = "",
+    val status: GeminiChatStatus = GeminiChatStatus.IDLE,
+    val error: String? = null,
+    val updatedAt: Long = 0L,
+)
+
+enum class PairlyState { UPCOMING_FIRST, ONGOING, RECESS, GAP, FINISHED }
+
+@Immutable
+data class PairlyInfo(
+    val key: String,
+    val pkg: String,
+    val state: PairlyState,
+    val pairNumber: String,
+    val discipline: String,
+    val teacher: String,
+    val room: String,
+    val address: String,
+    val mode: String,
+    val timeStart: String,
+    val timeEnd: String,
+    val startMs: Long,
+    val endMs: Long,
+    val progress: Float,
+    val isReplaced: Boolean,
+    val oldDiscipline: String?,
+    val homework: String?,
+    val topic: String?,
+    val accent: Color,
+    val nextPairNumber: String?,
+    val nextDiscipline: String?,
+    val nextRoom: String?,
+    val nextTimeStart: String?,
+    val todayCount: Int,
+    val isPreview: Boolean,
+    val postTime: Long,
+    val open: PendingIntent?,
+    val addTaskAction: PendingIntent?,
+    val replacementsAction: PendingIntent?,
+    val attendanceAction: PendingIntent?,
+    val dismissAction: PendingIntent?,
+    val icon: ImageBitmap?,
+)

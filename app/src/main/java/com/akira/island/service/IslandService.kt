@@ -326,11 +326,12 @@ class IslandService : AccessibilityService() {
                         }
                     }
                     kbResult?.let { kb ->
-                        if (IslandBus.reply.value != null) {
+                        if (IslandBus.isInputFocused) {
                             if (kb) {
                                 keyboardSeen = true
                             } else if (keyboardSeen && SystemClock.elapsedRealtime() - replySince > 1000) {
                                 IslandBus.reply.value = null
+                                com.akira.island.gemini.GeminiController.closeInput()
                             }
                         }
                     }
@@ -374,12 +375,12 @@ class IslandService : AccessibilityService() {
             }
         }
 
-        // Пока вводят ответ на уведомление, окну нужен фокус, иначе клавиатура не покажется
+        // Пока вводят ответ на уведомление или запрос в Gemini, окну нужен фокус, иначе клавиатура не покажется
         scope.launch {
-            IslandBus.reply.collect {
+            IslandBus.inputFocused.collect { focused ->
                 keyboardSeen = false
                 replySince = SystemClock.elapsedRealtime()
-                setInputFocus(it != null)
+                setInputFocus(focused && !IslandBus.locked.value)
             }
         }
         // Звонит таймер, будильник «Часов» или входящий вызов: экран включается и не гаснет, пока звонит
@@ -402,7 +403,15 @@ class IslandService : AccessibilityService() {
             }
         }
         // Телефон заблокировали — отвечать с экрана блокировки нельзя
-        scope.launch { IslandBus.locked.collect { if (it) { IslandBus.reply.value = null; scrollToTop?.cancel() } } }
+        scope.launch {
+            IslandBus.locked.collect {
+                if (it) {
+                    IslandBus.reply.value = null
+                    com.akira.island.gemini.GeminiController.closeInput()
+                    scrollToTop?.cancel()
+                }
+            }
+        }
         scope.launch { IslandBus.keyguard.collect { if (it) scrollToTop?.cancel() } }
 
         // Новая версия на GitHub: проверка сама ограничена разом в 3 часа, здесь только будим её
@@ -528,8 +537,11 @@ class IslandService : AccessibilityService() {
         val drawRoot = object : FrameLayout(this) {
             // Пока вводят ответ, окно острова в фокусе и «Назад» приходит сюда: закрываем ввод, а не глотаем жест
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK && IslandBus.reply.value != null) {
-                    if (event.action == KeyEvent.ACTION_UP) IslandBus.reply.value = null
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && IslandBus.isInputFocused) {
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        IslandBus.reply.value = null
+                        com.akira.island.gemini.GeminiController.closeInput()
+                    }
                     return true
                 }
                 return super.dispatchKeyEvent(event)
@@ -571,11 +583,14 @@ class IslandService : AccessibilityService() {
      * его закрывает «Назад» (клавиатура прячется) или смахивание плашки вверх.
      */
     private fun onOutsideTouch() {
-        val replyOpen = IslandBus.reply.value != null
+        val inputOpen = IslandBus.isInputFocused
         when (com.akira.island.core.outsideTouchDecision(IslandBus.expanded.value, IslandBus.messageDetail.value,
-            replyOpen, replyOpen && keyboardShown(), SettingsRepo.current.keepExpandedOnOutsideTouch)) {
+            inputOpen, inputOpen && keyboardShown(), SettingsRepo.current.keepExpandedOnOutsideTouch)) {
             com.akira.island.core.OutsideTouchDecision.KEEP -> Unit
-            com.akira.island.core.OutsideTouchDecision.CLOSE_REPLY -> IslandBus.reply.value = null
+            com.akira.island.core.OutsideTouchDecision.CLOSE_REPLY -> {
+                IslandBus.reply.value = null
+                com.akira.island.gemini.GeminiController.closeInput()
+            }
             com.akira.island.core.OutsideTouchDecision.COLLAPSE -> {
                 IslandBus.messageDetail.value = false
                 Controls.collapse()
@@ -952,6 +967,7 @@ class IslandService : AccessibilityService() {
             IslandBus.shadeOpen.value = open
             if (open && collapseOnShade) {
                 IslandBus.reply.value = null
+                com.akira.island.gemini.GeminiController.closeInput()
                 Controls.collapse()
             }
         }
@@ -1005,7 +1021,7 @@ class IslandService : AccessibilityService() {
         val settings = SettingsRepo.current
         val checkShade = settings.collapseOnShade || settings.faceUnlockOnly
         val checkForeground = !IslandBus.keyguard.value && windowListChanged
-        val checkReply = IslandBus.reply.value != null
+        val checkReply = IslandBus.isInputFocused
         if (!checkShade && !checkForeground && !checkReply) return
         synchronized(windowsLock) {
             if (checkShade) pendingShade = true

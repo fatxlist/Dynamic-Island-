@@ -87,6 +87,8 @@ class NotifListener : NotificationListenerService() {
         IslandBus.calls.value = emptyMap()
         IslandBus.live.value = emptyMap()
         IslandBus.ringingAlarms.value = emptySet()
+        IslandBus.geminiLive.value = null
+        IslandBus.pairly.value = null
         // The platform may unbind the listener after pressure or a package update. Rebind without
         // revoking access or asking the user to reinstall; cap retries to avoid a restart loop.
         if (reconnectAttempts < 3) {
@@ -231,6 +233,23 @@ object NotificationParser {
             runCatching { ex.getString(Notification.EXTRA_TEMPLATE) }.getOrNull())
         val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: appLabel(context, sbn.packageName)
+
+        when (PairlyParser.onPosted(context, sbn, initial)) {
+            PairlyRouteResult.HANDLED_LIVE -> {
+                IslandBus.progress.updateKey(sbn.key, null)
+                IslandBus.chrono.updateKey(sbn.key, null)
+                IslandBus.live.updateKey(sbn.key, null)
+                return true
+            }
+            PairlyRouteResult.HANDLED_BANNER, PairlyRouteResult.SUPPRESS_DUPLICATE -> return true
+            PairlyRouteResult.NONE -> Unit
+        }
+        if (GeminiLiveMonitor.onPosted(context, sbn)) {
+            IslandBus.progress.updateKey(sbn.key, null)
+            IslandBus.chrono.updateKey(sbn.key, null)
+            IslandBus.live.updateKey(sbn.key, null)
+            return true
+        }
 
         val max = ex.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val value = ex.getInt(Notification.EXTRA_PROGRESS, 0)
@@ -545,6 +564,8 @@ object NotificationParser {
         LiveParser.forget(key)
         ClockControl.forget(key)
         LiveDebug.forget(key)
+        PairlyParser.onRemoved(key)
+        GeminiLiveMonitor.onRemoved(key)
         IslandBus.calls.updateKey(key, null)
         IslandBus.progress.updateKey(key, null)
         IslandBus.chrono.updateKey(key, null)

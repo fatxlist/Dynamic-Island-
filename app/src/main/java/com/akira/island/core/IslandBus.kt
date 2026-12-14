@@ -63,6 +63,11 @@ object IslandBus {
     val inbox = MutableStateFlow<List<InboxItem>>(emptyList())
     /** Идёт ввод ответа на уведомление: окну острова нужен фокус, чтобы показать клавиатуру */
     val reply = MutableStateFlow<ReplyState?>(null)
+    val geminiLive = MutableStateFlow<GeminiLiveState?>(null)
+    val geminiChat = MutableStateFlow(GeminiChatState())
+    val pairly = MutableStateFlow<PairlyInfo?>(null)
+    val inputFocused: Flow<Boolean> = combine(reply, geminiChat) { r, g -> r != null || g.inputActive }.distinctUntilChanged()
+    val isInputFocused: Boolean get() = reply.value != null || geminiChat.value.inputActive
     /** Обе оси наклона от -1 до 1, в координатах острова. */
     val glassTilt = MutableStateFlow(GlassTilt.Zero)
     /** До какого момента (elapsedRealtime) показывать пример активности — пока двигают ползунок ширины */

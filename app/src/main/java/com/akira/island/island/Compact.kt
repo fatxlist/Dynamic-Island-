@@ -373,6 +373,12 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
             baseWidth = baseW,
         )
 
+        is Act.GeminiLiveA -> GeminiLiveCompact(act.g, s)
+
+        is Act.GeminiChatA -> GeminiChatCompact(act.c, s)
+
+        is Act.PairlyA -> PairlyCompact(act.p, s)
+
     }
 }
 

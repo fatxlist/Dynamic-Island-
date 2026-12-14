@@ -147,6 +147,8 @@ import com.akira.island.data.QuickAction
 import com.akira.island.data.SettingsRepo
 import com.akira.island.service.ClockApps
 import com.akira.island.service.ClockControl
+import androidx.compose.material.icons.rounded.AutoAwesome
+import com.akira.island.gemini.GeminiController
 import com.akira.island.service.ClockScreenReader
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -198,6 +200,9 @@ private fun ExpandedContentBody(
                 is Act.CallA -> CallExpanded(act.c)
                 is Act.AlarmA -> AlarmExpanded(act.a, s)
                 is Act.InboxA -> InboxExpanded(act.items)
+                is Act.GeminiLiveA -> GeminiLiveExpanded(act.g, s)
+                is Act.GeminiChatA -> GeminiChatExpanded(act.c, s)
+                is Act.PairlyA -> PairlyExpanded(act.p, s)
                 // Зарядка раскрывается как пустой остров: часы, заряд и кнопки — зарядка не закрывает их собой
                 else -> IdleExpanded(s, battery)
             }
@@ -1160,6 +1165,7 @@ private fun QuickButton(a: QuickAction, context: Context, modifier: Modifier, co
             else -> Ios.bell
         }
         QuickAction.DND -> Ios.moon
+        QuickAction.GEMINI -> Icons.Rounded.AutoAwesome
     }
     // У «Режима звука» подпись — сам режим; «Не беспокоить» горит, пока включено
     val label = when (a) {
@@ -1193,6 +1199,7 @@ private fun QuickButton(a: QuickAction, context: Context, modifier: Modifier, co
             QuickAction.TIMER -> Controls.startTimer(SettingsRepo.current.timerMinutes)
             QuickAction.RINGER -> Controls.cycleRinger(context)
             QuickAction.DND -> Controls.toggleDnd(context)
+            QuickAction.GEMINI -> GeminiController.triggerGemini(context)
         }
     }
 }

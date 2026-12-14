@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -110,9 +111,12 @@ fun FeaturesScreen(open: (Screen) -> Unit) {
             GroupItem(Pos.Middle, Icons.Rounded.NotificationsActive, tr("События", "Events"),
                 tr("Зарядка, Wi-Fi, наушники, оплата, будильник", "Charging, Wi-Fi, headphones, payments, alarm"),
                 color = Tile.Orange, newFeatures = NewFeature.events, onClick = { open(Screen.EVENTS) }) { Arrow() }
-            GroupItem(Pos.Last, Icons.Rounded.LibraryMusic, tr("Текст песен", "Lyrics"),
+            GroupItem(Pos.Middle, Icons.Rounded.LibraryMusic, tr("Текст песен", "Lyrics"),
                 tr("Синхронный текст в раскрытом плеере", "Synced lyrics in the expanded player"),
                 color = Tile.Pink, onClick = { open(Screen.LYRICS) }) { Arrow() }
+            GroupItem(Pos.Last, Icons.Rounded.AutoAwesome, "Gemini",
+                tr("Gemini Live и встроенный чат в острове", "Gemini Live and embedded chat in the island"),
+                color = Tile.Blue, onClick = { open(Screen.GEMINI) }) { Arrow() }
         }
 
         SectionHeader(tr("Управление", "Controls"))
@@ -485,6 +489,7 @@ private val QuickAction.settingsIcon: ImageVector
         QuickAction.LOCK -> Icons.Rounded.Lock
         QuickAction.RINGER -> Icons.AutoMirrored.Rounded.VolumeUp
         QuickAction.DND -> Icons.Rounded.DoNotDisturbOn
+        QuickAction.GEMINI -> Icons.Rounded.AutoAwesome
     }
 
 /** Подпись к кнопке — только там, где непонятно по названию */
@@ -497,6 +502,8 @@ private val QuickAction.hint: String?
             "Ring → vibrate → silent. For Silent, Android asks for Do Not Disturb access")
         QuickAction.DND -> tr("Включает и выключает «Не беспокоить». В первый раз Android попросит доступ",
             "Turns Do Not Disturb on and off. The first time, Android asks for access")
+        QuickAction.GEMINI -> tr("Открывает чат Gemini в острове или приложение Gemini",
+            "Opens Gemini chat in the island or the Gemini app")
         else -> null
     }
 

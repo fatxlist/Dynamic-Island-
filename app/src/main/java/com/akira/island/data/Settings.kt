@@ -112,6 +112,7 @@ enum class TapAction(private val ru: String, private val en: String) {
     NOTHING("Ничего", "Nothing"),
     DISMISS_NOTIFICATION("Удалить уведомление", "Dismiss notification"),
     SCROLL_TOP("Прокрутить наверх", "Scroll to top"),
+    LAUNCH_GEMINI("Открыть Gemini", "Open Gemini"),
     ;
 
     val title: String get() = tr(ru, en)
@@ -128,10 +129,21 @@ enum class QuickAction(private val ru: String, private val en: String, private v
     LOCK("Заблокировать экран", "Lock the screen", "Блокировка", "Lock"),
     RINGER("Режим звука", "Sound mode", "Звук", "Sound"),
     DND("Не беспокоить", "Do Not Disturb", "Не беспокоить", "Do Not Disturb"),
+    GEMINI("Gemini", "Gemini", "Gemini", "Gemini"),
     ;
 
     val title: String get() = tr(ru, en)
     val short: String get() = tr(shortRu, shortEn)
+}
+
+@Serializable
+enum class GeminiTriggerMode(private val ru: String, private val en: String) {
+    AUTO("Авто (чат в острове или приложение)", "Auto (island chat or app)"),
+    EMBEDDED("Чат в острове", "Island chat"),
+    SYSTEM("Приложение Gemini", "Gemini app"),
+    ;
+
+    val title: String get() = tr(ru, en)
 }
 
 /** Откуда берётся цвет кнопок «Ответить», «Пометить прочитанным» и отправки в карточке уведомления. */
@@ -268,6 +280,13 @@ data class IslandSettings(
     val msgActions: Boolean = true,
     /** Навигация, такси и доставка — «живые активности» из постоянных уведомлений */
     val cardLive: Boolean = true,
+    /** Интеграция с Gemini (Live-сессии и встроенный чат) */
+    val cardGemini: Boolean = true,
+    val geminiModel: String = "gemini-2.5-flash",
+    val geminiSystemPrompt: String = "",
+    val geminiQuickMode: GeminiTriggerMode = GeminiTriggerMode.AUTO,
+    /** Интеграция с Pairly (расписание пар) */
+    val cardPairly: Boolean = true,
     /** Будильник: за 12 часов до него — время подъёма и сколько осталось спать */
     val cardAlarm: Boolean = true,
     /** Кнопки острова для таймера «Часов» нажимают кнопки самих «Часов» (без уведомлений — открывая их на миг) */

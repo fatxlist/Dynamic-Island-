@@ -192,6 +192,24 @@ object Controls {
         if (launchApp(context, pkg)) collapse()
     }
 
+    fun openGemini(context: Context) {
+        if (launchApp(context, "com.google.android.apps.bard")) {
+            collapse()
+            return
+        }
+        val launched = listOf(Intent.ACTION_VOICE_COMMAND, Intent.ACTION_ASSIST).any { action ->
+            runCatching {
+                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+        }
+        if (launched) {
+            collapse()
+        } else {
+            Toast.makeText(context, tr("Gemini не найден", "Gemini not found"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun launchApp(context: Context, pkg: String): Boolean {
         val opened = runCatching {
             val intent = if (pkg == context.packageName) LauncherVisibility.settingsIntent(context)
