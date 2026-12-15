@@ -4,8 +4,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.service.notification.StatusBarNotification
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import com.akira.island.R
 import com.akira.island.core.GeminiLiveState
 import com.akira.island.core.GeminiLiveStatus
 import com.akira.island.core.GeminiTaskKind
@@ -15,7 +14,8 @@ import com.akira.island.core.Notice
 import com.akira.island.core.NoticeStyle
 import com.akira.island.core.tr
 import com.akira.island.data.SettingsRepo
-import com.akira.island.island.GeminiBlue
+import com.akira.island.island.Ios
+import com.akira.island.island.resolveGeminiPalette
 import java.util.concurrent.ConcurrentHashMap
 
 internal fun parseGeminiLiveFields(
@@ -257,8 +257,8 @@ object GeminiLiveMonitor {
                         Notice(
                             title = tr("Готово · Gemini", "Done · Gemini"),
                             state = title.ifBlank { finishedTitle },
-                            icon = Icons.Rounded.AutoAwesome,
-                            tint = GeminiBlue,
+                            icon = Ios.load(context, R.drawable.ic_gemini),
+                            tint = resolveGeminiPalette(context).primary,
                             style = NoticeStyle.WIDE,
                             openPkg = sbn.packageName,
                             openIntent = n.contentIntent,
@@ -272,8 +272,8 @@ object GeminiLiveMonitor {
                     Notice(
                         title = title.ifBlank { "Gemini" },
                         state = text.takeIf { it.isNotBlank() && it != title },
-                        icon = Icons.Rounded.AutoAwesome,
-                        tint = GeminiBlue,
+                        icon = Ios.load(context, R.drawable.ic_gemini),
+                        tint = resolveGeminiPalette(context).primary,
                         style = NoticeStyle.PILL,
                         openPkg = sbn.packageName,
                         openIntent = n.contentIntent,

@@ -3,8 +3,7 @@ package com.akira.island.ui
 import android.app.Activity
 import android.os.Bundle
 import android.provider.AlarmClock
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import com.akira.island.R
 import com.akira.island.core.Controls
 import com.akira.island.core.IslandBus
 import com.akira.island.core.Notice
@@ -12,7 +11,8 @@ import com.akira.island.core.NoticeStyle
 import com.akira.island.core.formatDuration
 import com.akira.island.core.tr
 import com.akira.island.data.SettingsRepo
-import com.akira.island.island.GeminiBlue
+import com.akira.island.island.Ios
+import com.akira.island.island.resolveGeminiPalette
 
 /**
  * «Поставь таймер на 5 минут» от голосового помощника, виджета или другого приложения: если выбрать
@@ -32,8 +32,8 @@ class SetTimerActivity : Activity() {
                 Notice(
                     title = label.ifBlank { tr("Таймер", "Timer") },
                     state = formatDuration(effectiveSeconds * 1000L),
-                    icon = Icons.Rounded.AutoAwesome,
-                    tint = GeminiBlue,
+                    icon = Ios.load(this, R.drawable.ic_gemini),
+                    tint = resolveGeminiPalette(this).primary,
                     style = NoticeStyle.PILL,
                 ),
             )

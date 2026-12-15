@@ -74,7 +74,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
@@ -860,7 +859,7 @@ internal fun IslandBody(
     val playerHighlight = if (gradientMedia != null)
         Modifier.playerTouchHighlight(gradientMedia, playerTouch, s.reduceEffects) else Modifier
 
-    // Реакция Gemini: нижнее свечение, кромка и ореол цветами темы
+    // Реакция Gemini: нижнее свечение и ореол цветами темы
     val bodyScreenOn = if (preview) true else IslandBus.screenOn.collectAsState().value
     val bodyGeminiOverlay = if (preview) null else IslandBus.geminiOverlay.collectAsState().value
     val bodyGeminiLive = if (preview) null else IslandBus.geminiLive.collectAsState().value
@@ -1144,16 +1143,6 @@ internal fun IslandBody(
                             }
                         }
                         if (egg) eggRim(corner.value.coerceAtLeast(0.dp).toPx(), s.notch)
-                        if (geminiAuraVisible) {
-                            geminiRim(
-                                corner = corner.value.coerceAtLeast(0.dp).toPx(),
-                                notch = s.notch,
-                                phaseAngle = lastGeminiAnim[0],
-                                pulse = lastGeminiAnim[1],
-                                intensity = geminiIntensity * geminiAuraAlpha.value,
-                                palette = geminiPalette,
-                            )
-                        }
                     }
                 } else {
                     Modifier
@@ -1723,13 +1712,20 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
             is Act.HotspotA -> Icon(androidx.compose.material.icons.Icons.Rounded.WifiTethering,
                 tr("Точка доступа", "Hotspot"), tint = Tints.Blue, modifier = Modifier.size(inner))
             is Act.InboxA -> AppIcon(act.items.last().appIcon, inner, Ios.chatbubble, Tints.Blue)
-            is Act.GeminiOverlayA -> Icon(
-                Icons.Rounded.AutoAwesome,
+            is Act.GeminiOverlayA -> MaterialAccentIcon(
+                Ios.gemini,
                 "Gemini",
-                tint = if (act.g.phase == GeminiPhase.SPEAKING) geminiPalette.tertiary else geminiPalette.primary,
-                modifier = Modifier.size(inner * 0.78f),
+                geminiPalette,
+                Modifier.size(inner * 0.78f),
+                emphasizeTertiary = act.g.phase == GeminiPhase.SPEAKING,
             )
-            is Act.GeminiLiveA -> Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = if (act.g.status == GeminiLiveStatus.SPEAKING) geminiPalette.tertiary else geminiPalette.primary, modifier = Modifier.size(inner * 0.78f))
+            is Act.GeminiLiveA -> MaterialAccentIcon(
+                Ios.gemini,
+                "Gemini",
+                geminiPalette,
+                Modifier.size(inner * 0.78f),
+                emphasizeTertiary = act.g.status == GeminiLiveStatus.SPEAKING,
+            )
             is Act.GeminiTaskA -> {
                 val frac = if (act.t.max > 0) (act.t.progress.toFloat() / act.t.max).coerceIn(0f, 1f) else null
                 ProgressRing(
@@ -1739,7 +1735,7 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
                     stroke = 2.4.dp,
                     animate = !s.reduceEffects,
                 )
-                Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = geminiPalette.primary, modifier = Modifier.size(inner * 0.52f))
+                MaterialAccentIcon(Ios.gemini, "Gemini", geminiPalette, Modifier.size(inner * 0.52f))
             }
             is Act.PairlyA -> {
                 ProgressRing(act.p.progress, act.p.accent, Modifier.size(inner), stroke = 2.5.dp)
@@ -1753,11 +1749,11 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
             is Act.AgyAgentA -> when (act.a.phase) {
                 AgyPhase.THINKING, AgyPhase.COMPACTING -> {
                     ProgressRing(null, agyPhaseTint(act.a.phase), Modifier.size(inner), stroke = 2.4.dp, animate = !s.reduceEffects)
-                    AgyGlyph(act.a.icon, inner * 0.54f, agyPhaseTint(act.a.phase))
+                    AgyGlyph(inner * 0.54f)
                 }
-                AgyPhase.WAITING_APPROVAL -> AgyGlyph(act.a.icon, inner * 0.72f, Tints.Orange)
+                AgyPhase.WAITING_APPROVAL -> AgyGlyph(inner * 0.72f)
                 AgyPhase.DONE -> Icon(Icons.Rounded.Check, tr("Готово", "Done"), tint = Tints.Green, modifier = Modifier.size(inner * 0.72f))
-                AgyPhase.TOOLS, AgyPhase.RESPONSE -> AgyGlyph(act.a.icon, inner * 0.74f, agyPhaseTint(act.a.phase))
+                AgyPhase.TOOLS, AgyPhase.RESPONSE -> AgyGlyph(inner * 0.74f)
             }
             else -> Unit
         }

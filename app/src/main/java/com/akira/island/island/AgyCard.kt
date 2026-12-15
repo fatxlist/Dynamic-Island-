@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,7 +36,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,9 +52,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -122,11 +118,17 @@ private fun openAgyConversation(context: Context, a: AgyAgentState) {
 }
 
 @Composable
-internal fun AgyGlyph(icon: ImageBitmap?, size: Dp, tint: Color, modifier: Modifier = Modifier) {
-    if (icon != null) {
-        Image(icon, null, modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+internal fun AgyGlyph(size: Dp, modifier: Modifier = Modifier, inBadge: Boolean = false) {
+    val palette = rememberGeminiPalette()
+    if (inBadge) {
+        Box(
+            modifier.size(size).clip(CircleShape).background(palette.container),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Ios.antigravity, "Antigravity", tint = palette.onContainer, modifier = Modifier.size(size * 0.62f))
+        }
     } else {
-        Icon(Icons.Rounded.RocketLaunch, "Antigravity", tint = tint, modifier = modifier.size(size))
+        MaterialAccentIcon(Ios.antigravity, "Antigravity", palette, modifier.size(size))
     }
 }
 
@@ -151,7 +153,7 @@ fun AgyCompact(a: AgyAgentState, s: IslandSettings) {
     CompactRow(
         h, gap, side * 1.4f,
         left = {
-            AgyGlyph(a.icon, h * 0.56f, tint)
+            AgyGlyph(h * 0.56f)
         },
         right = {
             when (a.phase) {
@@ -274,7 +276,7 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AgyGlyph(a.icon, 32.dp, phaseTint)
+            AgyGlyph(32.dp, inBadge = true)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

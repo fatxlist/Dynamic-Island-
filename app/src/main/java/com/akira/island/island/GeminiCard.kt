@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material3.ColorScheme
@@ -31,15 +30,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +62,6 @@ import com.akira.island.core.tr
 import com.akira.island.data.IslandSettings
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.sin
 
 // Классическая палитра Gemini — запасная: Android < 12 или нет системных цветов
 internal val GeminiBlue = Color(0xFF4285F4)
@@ -177,32 +178,40 @@ internal fun DrawScope.geminiBottomGlow(
     }
 }
 
-internal fun DrawScope.geminiRim(
-    corner: Float,
-    notch: Boolean,
-    phaseAngle: Float,
-    pulse: Float,
-    intensity: Float = 0.85f,
-    palette: GeminiPalette = DefaultGeminiPalette,
+@Composable
+internal fun MaterialAccentIcon(
+    icon: ImageVector,
+    contentDescription: String?,
+    palette: GeminiPalette,
+    modifier: Modifier = Modifier,
+    emphasizeTertiary: Boolean = false,
 ) {
-    if (intensity <= 0.01f) return
-    val w = (1.4f + 0.9f * pulse).dp.toPx()
-    val rad = (phaseAngle * PI / 180.0)
-    val rx = (size.width * 0.45f) * cos(rad).toFloat()
-    val ry = (size.height * 0.45f) * sin(rad).toFloat()
-    val brush = Brush.linearGradient(
-        colors = listOf(palette.primary, palette.highlight, palette.tertiary, palette.secondary, palette.primary),
-        start = Offset(center.x - rx, center.y - ry),
-        end = Offset(center.x + rx, center.y + ry),
-    )
-    drawIslandRect(
-        brush = brush,
-        topLeft = Offset(w / 2f, w / 2f),
-        size = Size(size.width - w, size.height - w),
-        corner = (corner - w / 2f).coerceAtLeast(0f),
-        notch = notch,
-        style = Stroke(w),
-        alpha = (intensity * (0.52f + 0.36f * pulse)).coerceIn(0f, 1f),
+    val colors = remember(palette, emphasizeTertiary) {
+        if (emphasizeTertiary) {
+            listOf(palette.highlight, palette.tertiary, palette.primary)
+        } else {
+            listOf(palette.highlight, palette.primary, palette.tertiary)
+        }
+    }
+    Icon(
+        imageVector = icon,
+        contentDescription = contentDescription,
+        tint = Color.White,
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                if (size.width > 0f && size.height > 0f) {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = colors,
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        ),
+                        blendMode = BlendMode.SrcIn,
+                    )
+                }
+            },
     )
 }
 
@@ -217,7 +226,7 @@ fun GeminiOverlayCompact(g: GeminiOverlayState, s: IslandSettings) {
     CompactRow(
         h, gap, side * 1.4f,
         left = {
-            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = tint, modifier = Modifier.size(h * 0.54f))
+            MaterialAccentIcon(Ios.gemini, "Gemini", palette, Modifier.size(h * 0.56f), emphasizeTertiary = g.phase == GeminiPhase.SPEAKING)
         },
         right = {
             if (g.phase == GeminiPhase.INVOKING || g.phase == GeminiPhase.THINKING) {
@@ -248,7 +257,7 @@ fun GeminiOverlayExpanded(g: GeminiOverlayState, s: IslandSettings) {
                 Modifier.size(44.dp).clip(CircleShape).background(palette.container),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = palette.onContainer, modifier = Modifier.size(24.dp))
+                Icon(Ios.gemini, null, tint = palette.onContainer, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -312,7 +321,7 @@ fun GeminiTaskCompact(t: GeminiTaskState, s: IslandSettings) {
     CompactRow(
         h, gap, side * 1.4f,
         left = {
-            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = palette.primary, modifier = Modifier.size(h * 0.54f))
+            MaterialAccentIcon(Ios.gemini, "Gemini", palette, Modifier.size(h * 0.56f))
         },
         right = {
             if (t.kind == GeminiTaskKind.AUDIO_OVERVIEW && t.playing) {
@@ -343,7 +352,12 @@ fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
     }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppIcon(t.icon, 42.dp, Icons.Rounded.AutoAwesome, palette.primary)
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(palette.container),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Ios.gemini, null, tint = palette.onContainer, modifier = Modifier.size(22.dp))
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(badge, color = palette.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium.island)
@@ -422,7 +436,7 @@ fun GeminiLiveCompact(g: GeminiLiveState, s: IslandSettings) {
     CompactRow(
         h, gap, side * 1.4f,
         left = {
-            Icon(Icons.Rounded.AutoAwesome, "Gemini Live", tint = tint, modifier = Modifier.size(h * 0.54f))
+            MaterialAccentIcon(Ios.gemini, "Gemini Live", palette, Modifier.size(h * 0.56f), emphasizeTertiary = g.status == GeminiLiveStatus.SPEAKING)
         },
         right = {
             if (paused) {
@@ -452,7 +466,7 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
                 Modifier.size(44.dp).clip(CircleShape).background(palette.container),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = palette.onContainer, modifier = Modifier.size(24.dp))
+                Icon(Ios.gemini, null, tint = palette.onContainer, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

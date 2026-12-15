@@ -147,7 +147,6 @@ import com.akira.island.data.QuickAction
 import com.akira.island.data.SettingsRepo
 import com.akira.island.service.ClockApps
 import com.akira.island.service.ClockControl
-import androidx.compose.material.icons.rounded.AutoAwesome
 import com.akira.island.service.ClockScreenReader
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1168,7 +1167,7 @@ private fun QuickButton(a: QuickAction, context: Context, modifier: Modifier, co
             else -> Ios.bell
         }
         QuickAction.DND -> Ios.moon
-        QuickAction.GEMINI, QuickAction.GEMINI_SCREEN -> Icons.Rounded.AutoAwesome
+        QuickAction.GEMINI, QuickAction.GEMINI_SCREEN -> Ios.gemini
     }
     // У «Режима звука» подпись — сам режим; «Не беспокоить» горит, пока включено
     val label = when (a) {
