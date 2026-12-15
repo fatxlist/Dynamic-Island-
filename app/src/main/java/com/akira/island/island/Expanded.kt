@@ -1212,15 +1212,16 @@ private fun QuickButton(a: QuickAction, context: Context, modifier: Modifier, co
 @Composable
 private fun PlayerArt(m: MediaInfo, s: IslandSettings, modifier: Modifier = Modifier) {
     if (s.vinylArt && s.vinylStyle == VinylStyle.RECORD) {
-        BoxWithConstraints(modifier.size(52.dp), contentAlignment = Alignment.Center) {
-            VinylRecord(m, s, minOf(maxWidth, maxHeight))
+        BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+            val size = if (!maxWidth.value.isFinite() || !maxHeight.value.isFinite()) 52.dp else minOf(maxWidth, maxHeight)
+            VinylRecord(m, s, size)
         }
         return
     }
     val rotating = s.vinylArt && m.playing && !s.reduceEffects
     val clock = rememberFxClock(rotating)
-    BoxWithConstraints(modifier.size(52.dp), contentAlignment = Alignment.Center) {
-        val tileSize = minOf(maxWidth, maxHeight)
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val tileSize = if (!maxWidth.value.isFinite() || !maxHeight.value.isFinite()) 52.dp else minOf(maxWidth, maxHeight)
         Art(m.art, tileSize, if (s.vinylArt) tileSize / 2 else 12.dp,
             Modifier.graphicsLayer { if (s.vinylArt) rotationZ = clock.value % 20_000L / 20_000f * 360f })
         if (s.vinylArt) Box(Modifier.size(8.dp).clip(CircleShape).background(Color.Black))

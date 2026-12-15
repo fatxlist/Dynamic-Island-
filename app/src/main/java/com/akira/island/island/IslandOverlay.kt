@@ -83,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -580,14 +581,14 @@ internal fun CameraWakeTarget(s: IslandSettings, onBounds: (Rect) -> Unit, onWak
 }
 
 private class BridgeGeometry {
-    var bodyX = 0f
-    var bodyY = 0f
-    var bodyW = 0f
-    var bodyH = 0f
-    var bubbleX = 0f
-    var bubbleY = 0f
-    var bubbleW = 0f
-    var bubbleH = 0f
+    var bodyX by mutableFloatStateOf(0f)
+    var bodyY by mutableFloatStateOf(0f)
+    var bodyW by mutableFloatStateOf(0f)
+    var bodyH by mutableFloatStateOf(0f)
+    var bubbleX by mutableFloatStateOf(0f)
+    var bubbleY by mutableFloatStateOf(0f)
+    var bubbleW by mutableFloatStateOf(0f)
+    var bubbleH by mutableFloatStateOf(0f)
 }
 
 @Composable
@@ -807,18 +808,26 @@ internal fun IslandBody(
     val cornerTarget = if (radius >= 0) radius.dp else cornerDefault
     val scene = primary.motionFrame(expanded)
     var lastExpandFromPress by remember { mutableStateOf(false) }
-    var prevScene by remember { mutableStateOf(scene) }
-    val currentTransition = remember(scene, prevScene, lastExpandFromPress) {
-        classifyTransition(
-            fromIdle = prevScene.activityId == Act.Idle.id,
-            fromExpanded = prevScene.expanded,
-            toIdle = scene.activityId == Act.Idle.id,
-            toExpanded = scene.expanded,
-            fromPress = lastExpandFromPress,
-        )
+    val lastScene = remember { arrayOf(scene) }
+    val lastTransition = remember { arrayOf(IslandTransitionKind.RESIZE) }
+    val currentTransition = remember(scene, lastExpandFromPress) {
+        val prev = lastScene[0]
+        if (prev != scene) {
+            val kind = classifyTransition(
+                fromIdle = prev.activityId == Act.Idle.id,
+                fromExpanded = prev.expanded,
+                toIdle = scene.activityId == Act.Idle.id,
+                toExpanded = scene.expanded,
+                fromPress = lastExpandFromPress,
+            )
+            lastScene[0] = scene
+            lastTransition[0] = kind
+            kind
+        } else {
+            lastTransition[0]
+        }
     }
     LaunchedEffect(scene) {
-        prevScene = scene
         if (!scene.expanded) lastExpandFromPress = false
     }
     // Скругление читается при рисовании: кадр раскрытия перерисовывает рамку и стекло, а не пересобирает остров
@@ -898,8 +907,10 @@ internal fun IslandBody(
     }
     // Плавный press-swell, подпрыгивание тени при раскрытии, затухание кромки и подъём при сворачивании (islandcn)
     val pressSwell = remember { Animatable(1f) }
-    LaunchedEffect(expanded) {
-        if (expanded && pressSwell.value != 1f) {
+    LaunchedEffect(expanded, s.notch, s.reduceEffects, s.expandStyle) {
+        if (s.notch || s.reduceEffects || s.expandStyle == ExpandStyle.INSTANT) {
+            pressSwell.snapTo(1f)
+        } else if (expanded && pressSwell.value != 1f) {
             pressSwell.animateTo(1f, IslandCnMotion.PRESS_RELEASE.toSpec(islandSpeedScale(s), settle = true))
         }
     }
@@ -1091,7 +1102,7 @@ internal fun IslandBody(
                             val sensorH = minOf(size.height, s.heightDp.dp.toPx())
                             if (sensorW > 0f && sensorH > 0f) {
                                 drawRoundRect(
-                                    color = Color(s.color),
+                                    color = islandFill(s),
                                     topLeft = Offset((size.width - sensorW) * 0.5f, (size.height - sensorH) * 0.5f),
                                     size = Size(sensorW, sensorH),
                                     cornerRadius = CornerRadius(sensorH * 0.5f, sensorH * 0.5f),
@@ -1129,6 +1140,7 @@ internal fun IslandBody(
             .pointerInput(s.doubleTapAction != TapAction.NOTHING, s.longPressAction != TapAction.NOTHING) {
                 val doubleOn = settings.doubleTapAction != TapAction.NOTHING
                 val longOn = settings.longPressAction != TapAction.NOTHING
+                var swellJob: kotlinx.coroutines.Job? = null
                 val onDouble: ((Offset) -> Unit)? = if (!doubleOn) null else {
                     { _: Offset ->
                         haptic()
@@ -1138,6 +1150,8 @@ internal fun IslandBody(
                 val onLong: ((Offset) -> Unit)? = if (!longOn) null else {
                     { _: Offset ->
                         if (settings.longPressAction == TapAction.EXPAND) {
+                            swellJob?.cancel()
+                            swellJob = null
                             lastExpandFromPress = true
                             expandHaptic()
                             scope.launch {
@@ -1152,23 +1166,27 @@ internal fun IslandBody(
                 detectTapGestures(
                     onPress = {
                         haptic()
+                        swellJob?.cancel()
+                        swellJob = null
                         val swellActive = !isExpanded && !settings.notch && !settings.reduceEffects && settings.expandStyle != ExpandStyle.INSTANT
-                        var swellJob: kotlinx.coroutines.Job? = null
                         if (swellActive) {
                             val isIdleNow = current is Act.Idle
                             swellJob = scope.launch {
                                 val target = if (isIdleNow) 1.09f else IslandCnMotion.PRESS_SWELL_VISUAL
-                                launch {
-                                    pressSwell.animateTo(target, IslandCnMotion.PRESS_SWELL.toSpec(islandSpeedScale(settings)))
-                                }
                                 if (isIdleNow) {
+                                    launch {
+                                        pressSwell.animateTo(target, IslandCnMotion.PRESS_SWELL.toSpec(islandSpeedScale(settings)))
+                                    }
                                     delay(IslandCnMotion.IDLE_HOLD_RETURN_MS)
                                     pressSwell.animateTo(1f, IslandCnMotion.PRESS_IDLE_RELEASE.toSpec(islandSpeedScale(settings)))
+                                } else {
+                                    pressSwell.animateTo(target, IslandCnMotion.PRESS_SWELL.toSpec(islandSpeedScale(settings)))
                                 }
                             }
                         }
                         tryAwaitRelease()
                         swellJob?.cancel()
+                        swellJob = null
                         if (swellActive && !isExpanded) {
                             val releaseSpring = if (current is Act.Idle) IslandCnMotion.PRESS_IDLE_RELEASE else IslandCnMotion.PRESS_RELEASE
                             scope.launch {
