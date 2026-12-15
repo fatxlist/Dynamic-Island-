@@ -1,5 +1,7 @@
 package com.akira.island.island
 
+import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,10 +18,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +37,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +53,7 @@ import com.akira.island.core.GeminiOverlayState
 import com.akira.island.core.GeminiPhase
 import com.akira.island.core.GeminiTaskKind
 import com.akira.island.core.GeminiTaskState
+import com.akira.island.core.IslandBus
 import com.akira.island.core.Tints
 import com.akira.island.core.formatDuration
 import com.akira.island.core.tr
@@ -49,10 +62,120 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+// Классическая палитра Gemini — запасная: Android < 12 или нет системных цветов
 internal val GeminiBlue = Color(0xFF4285F4)
 internal val GeminiCyan = Color(0xFF24C1E0)
 internal val GeminiPurple = Color(0xFF9B72CB)
 internal val GeminiPink = Color(0xFFD96570)
+
+/** Акценты Gemini, синхронизированные с цветами темы (Material You), как у самого Gemini. */
+@Immutable
+internal data class GeminiPalette(
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+    val highlight: Color,
+    val container: Color,
+    val onContainer: Color,
+    val outerGlow: Color,
+)
+
+internal val DefaultGeminiPalette = GeminiPalette(
+    primary = GeminiBlue,
+    secondary = GeminiCyan,
+    tertiary = GeminiPurple,
+    highlight = Color(0xFF9EC5FF),
+    container = GeminiBlue.copy(alpha = 0.22f),
+    onContainer = Color.White,
+    outerGlow = GeminiBlue,
+)
+
+private fun contrastRatio(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+}
+
+internal fun geminiPaletteFromScheme(scheme: ColorScheme?): GeminiPalette {
+    if (scheme == null) return DefaultGeminiPalette
+    val highlight = if (scheme.onPrimaryContainer.luminance() >= scheme.primary.luminance()) scheme.onPrimaryContainer
+    else lerp(scheme.primary, Color.White, 0.35f)
+    val container = if (scheme.secondaryContainer.luminance() <= 0.35f) scheme.secondaryContainer
+    else lerp(Color(0xFF1A181C), scheme.secondary, 0.28f)
+    val onContainer = if (contrastRatio(scheme.onSecondaryContainer, container) >= 4.5f) scheme.onSecondaryContainer
+    else onAccent(container)
+    return GeminiPalette(
+        primary = scheme.primary,
+        secondary = scheme.secondary,
+        tertiary = scheme.tertiary,
+        highlight = highlight,
+        container = container,
+        onContainer = onContainer,
+        outerGlow = lerp(scheme.primary, scheme.tertiary, 0.28f),
+    )
+}
+
+internal fun resolveGeminiPalette(context: Context): GeminiPalette {
+    val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching { dynamicDarkColorScheme(context) }.getOrNull()
+    } else null
+    return geminiPaletteFromScheme(scheme)
+}
+
+@Composable
+internal fun rememberGeminiPalette(): GeminiPalette {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val revision by IslandBus.themeRevision.collectAsState()
+    return remember(context, configuration, revision) { resolveGeminiPalette(context) }
+}
+
+/** Светящаяся полоса у нижнего края капсулы цветами темы — как нижнее свечение у Gemini. */
+internal fun DrawScope.geminiBottomGlow(
+    palette: GeminiPalette,
+    phaseAngle: Float,
+    pulse: Float,
+    intensity: Float = 0.85f,
+) {
+    if (intensity <= 0.01f || size.width <= 0f || size.height <= 0f) return
+    val strength = (intensity * (0.72f + 0.28f * pulse)).coerceIn(0f, 1f)
+    val rad = phaseAngle * PI / 180.0
+    val cx = size.width * (0.5f + 0.16f * cos(rad).toFloat())
+    val bottomY = size.height
+
+    val washCenter = Offset(cx, bottomY * 1.08f)
+    val washRadius = maxOf(size.width * 0.58f, size.height * 1.05f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to palette.primary.copy(alpha = 0.42f * strength),
+            0.45f to palette.tertiary.copy(alpha = 0.22f * strength),
+            0.78f to palette.secondary.copy(alpha = 0.08f * strength),
+            1f to Color.Transparent,
+            center = washCenter,
+            radius = washRadius,
+        ),
+        radius = washRadius,
+        center = washCenter,
+    )
+
+    val coreRadius = minOf(size.height * 0.85f, 88.dp.toPx()).coerceAtLeast(1f)
+    val scaleX = (size.width * 0.44f / coreRadius).coerceIn(0.8f, 4.0f)
+    val coreCenter = Offset(cx, bottomY)
+    scale(scaleX = scaleX, scaleY = 0.56f, pivot = coreCenter) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to palette.highlight.copy(alpha = 0.76f * strength),
+                0.35f to palette.primary.copy(alpha = 0.46f * strength),
+                0.72f to palette.secondary.copy(alpha = 0.14f * strength),
+                1f to Color.Transparent,
+                center = coreCenter,
+                radius = coreRadius,
+            ),
+            radius = coreRadius,
+            center = coreCenter,
+        )
+    }
+}
 
 internal fun DrawScope.geminiRim(
     corner: Float,
@@ -60,14 +183,15 @@ internal fun DrawScope.geminiRim(
     phaseAngle: Float,
     pulse: Float,
     intensity: Float = 0.85f,
+    palette: GeminiPalette = DefaultGeminiPalette,
 ) {
     if (intensity <= 0.01f) return
-    val w = (1.6f + 1.2f * pulse).dp.toPx()
+    val w = (1.4f + 0.9f * pulse).dp.toPx()
     val rad = (phaseAngle * PI / 180.0)
     val rx = (size.width * 0.45f) * cos(rad).toFloat()
     val ry = (size.height * 0.45f) * sin(rad).toFloat()
     val brush = Brush.linearGradient(
-        colors = listOf(GeminiBlue, GeminiCyan, GeminiPurple, GeminiPink, GeminiBlue),
+        colors = listOf(palette.primary, palette.highlight, palette.tertiary, palette.secondary, palette.primary),
         start = Offset(center.x - rx, center.y - ry),
         end = Offset(center.x + rx, center.y + ry),
     )
@@ -78,17 +202,18 @@ internal fun DrawScope.geminiRim(
         corner = (corner - w / 2f).coerceAtLeast(0f),
         notch = notch,
         style = Stroke(w),
-        alpha = (intensity * (0.62f + 0.38f * pulse)).coerceIn(0f, 1f),
+        alpha = (intensity * (0.52f + 0.36f * pulse)).coerceIn(0f, 1f),
     )
 }
 
 @Composable
 fun GeminiOverlayCompact(g: GeminiOverlayState, s: IslandSettings) {
+    val palette = rememberGeminiPalette()
     val h = activeHeight(s)
     val gap = compactGap(s)
     val side = sideMax(s)
     val baseW = s.widthDp.dp + s.activeWidth.dp
-    val tint = if (g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue
+    val tint = if (g.phase == GeminiPhase.SPEAKING) palette.tertiary else palette.primary
     CompactRow(
         h, gap, side * 1.4f,
         left = {
@@ -96,7 +221,7 @@ fun GeminiOverlayCompact(g: GeminiOverlayState, s: IslandSettings) {
         },
         right = {
             if (g.phase == GeminiPhase.INVOKING || g.phase == GeminiPhase.THINKING) {
-                ProgressRing(null, GeminiCyan, Modifier.size(h * 0.48f), stroke = 2.4.dp, animate = !s.reduceEffects)
+                ProgressRing(null, palette.highlight, Modifier.size(h * 0.48f), stroke = 2.4.dp, animate = !s.reduceEffects)
             } else {
                 Equalizer(tint, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
             }
@@ -107,6 +232,7 @@ fun GeminiOverlayCompact(g: GeminiOverlayState, s: IslandSettings) {
 
 @Composable
 fun GeminiOverlayExpanded(g: GeminiOverlayState, s: IslandSettings) {
+    val palette = rememberGeminiPalette()
     val context = LocalContext.current
     val now = rememberAlignedWallNow(g.startedAt, countDown = false, active = true)
     val statusText = when (g.phase) {
@@ -115,19 +241,19 @@ fun GeminiOverlayExpanded(g: GeminiOverlayState, s: IslandSettings) {
         GeminiPhase.THINKING -> tr("Думает…", "Thinking…")
         GeminiPhase.SPEAKING -> tr("Отвечает…", "Speaking…")
     }
-    val tint = if (g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue
+    val tint = if (g.phase == GeminiPhase.SPEAKING) palette.tertiary else palette.primary
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(44.dp).clip(CircleShape).background(tint.copy(alpha = 0.22f)),
+                Modifier.size(44.dp).clip(CircleShape).background(palette.container),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = tint, modifier = Modifier.size(24.dp))
+                Icon(Icons.Rounded.AutoAwesome, null, tint = palette.onContainer, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Gemini", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold.island)
-                Text(statusText, color = GeminiCyan, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(statusText, color = palette.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             Text(
@@ -151,14 +277,16 @@ fun GeminiOverlayExpanded(g: GeminiOverlayState, s: IslandSettings) {
                 icon = Icons.Rounded.OpenInNew,
                 text = tr("Открыть", "Open"),
                 modifier = Modifier.weight(1f),
-                bg = GeminiBlue.copy(alpha = 0.22f),
-                fg = Color.White,
+                bg = palette.container,
+                fg = palette.onContainer,
                 compact = true,
             ) { Controls.openGemini(context) }
             PillButton(
                 icon = Icons.Rounded.Screenshot,
                 text = tr("Экран", "Screen"),
                 modifier = Modifier.weight(1f),
+                bg = palette.container.copy(alpha = 0.72f),
+                fg = palette.onContainer,
                 compact = true,
             ) { Controls.askGeminiAboutScreen() }
             PillButton(
@@ -175,6 +303,7 @@ fun GeminiOverlayExpanded(g: GeminiOverlayState, s: IslandSettings) {
 
 @Composable
 fun GeminiTaskCompact(t: GeminiTaskState, s: IslandSettings) {
+    val palette = rememberGeminiPalette()
     val h = activeHeight(s)
     val gap = compactGap(s)
     val side = sideMax(s)
@@ -183,15 +312,15 @@ fun GeminiTaskCompact(t: GeminiTaskState, s: IslandSettings) {
     CompactRow(
         h, gap, side * 1.4f,
         left = {
-            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(h * 0.54f))
+            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = palette.primary, modifier = Modifier.size(h * 0.54f))
         },
         right = {
             if (t.kind == GeminiTaskKind.AUDIO_OVERVIEW && t.playing) {
-                Equalizer(GeminiPurple, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
+                Equalizer(palette.tertiary, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
             } else {
                 ProgressRing(
                     progress = if (t.indeterminate) null else fraction,
-                    color = GeminiCyan,
+                    color = palette.secondary,
                     modifier = Modifier.size(h * 0.5f),
                     stroke = 2.4.dp,
                     animate = !s.reduceEffects,
@@ -204,6 +333,7 @@ fun GeminiTaskCompact(t: GeminiTaskState, s: IslandSettings) {
 
 @Composable
 fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
+    val palette = rememberGeminiPalette()
     val context = LocalContext.current
     val badge = when (t.kind) {
         GeminiTaskKind.DEEP_RESEARCH -> "Deep Research"
@@ -213,10 +343,10 @@ fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
     }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppIcon(t.icon, 42.dp, Icons.Rounded.AutoAwesome, GeminiBlue)
+            AppIcon(t.icon, 42.dp, Icons.Rounded.AutoAwesome, palette.primary)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(badge, color = GeminiCyan, fontSize = 12.sp, fontWeight = FontWeight.Medium.island)
+                Text(badge, color = palette.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium.island)
                 Text(t.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold.island,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (t.subtitle.isNotBlank()) {
@@ -228,15 +358,15 @@ fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
             Spacer(Modifier.height(12.dp))
             if (t.indeterminate || t.max <= 0) {
                 LinearProgressIndicator(
-                    color = GeminiCyan,
-                    trackColor = Color.White.copy(alpha = 0.14f),
+                    color = palette.primary,
+                    trackColor = palette.container.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
                 )
             } else {
                 LinearProgressIndicator(
                     progress = { (t.progress.toFloat() / t.max).coerceIn(0f, 1f) },
-                    color = GeminiCyan,
-                    trackColor = Color.White.copy(alpha = 0.14f),
+                    color = palette.primary,
+                    trackColor = palette.container.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
                 )
             }
@@ -248,8 +378,8 @@ fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
                     icon = if (t.playing) Ios.pause else Ios.play,
                     text = if (t.playing) tr("Пауза", "Pause") else tr("Играть", "Play"),
                     modifier = Modifier.weight(1f),
-                    bg = GeminiPurple.copy(alpha = 0.24f),
-                    fg = Color.White,
+                    bg = palette.container,
+                    fg = palette.onContainer,
                     compact = true,
                 ) { Controls.toggleGeminiAudioPlayback() }
             }
@@ -257,8 +387,8 @@ fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
                 icon = Icons.Rounded.OpenInNew,
                 text = tr("Открыть", "Open"),
                 modifier = Modifier.weight(1f),
-                bg = GeminiBlue.copy(alpha = 0.22f),
-                fg = Color.White,
+                bg = palette.container,
+                fg = palette.onContainer,
                 compact = true,
             ) {
                 if (!Controls.send(context, t.open)) Controls.openGemini(context) else Controls.collapse()
@@ -282,21 +412,23 @@ fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
 
 @Composable
 fun GeminiLiveCompact(g: GeminiLiveState, s: IslandSettings) {
+    val palette = rememberGeminiPalette()
     val h = activeHeight(s)
     val gap = compactGap(s)
     val side = sideMax(s)
     val baseW = s.widthDp.dp + s.activeWidth.dp
     val paused = g.status == GeminiLiveStatus.PAUSED
+    val tint = if (g.status == GeminiLiveStatus.SPEAKING) palette.tertiary else palette.primary
     CompactRow(
         h, gap, side * 1.4f,
         left = {
-            Icon(Icons.Rounded.AutoAwesome, "Gemini Live", tint = GeminiBlue, modifier = Modifier.size(h * 0.54f))
+            Icon(Icons.Rounded.AutoAwesome, "Gemini Live", tint = tint, modifier = Modifier.size(h * 0.54f))
         },
         right = {
             if (paused) {
-                Icon(Ios.pause, tr("Пауза", "Paused"), tint = GeminiPurple, modifier = Modifier.size(h * 0.46f))
+                Icon(Ios.pause, tr("Пауза", "Paused"), tint = palette.secondary, modifier = Modifier.size(h * 0.46f))
             } else {
-                Equalizer(GeminiBlue, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
+                Equalizer(tint, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
             }
         },
         baseWidth = baseW,
@@ -305,6 +437,7 @@ fun GeminiLiveCompact(g: GeminiLiveState, s: IslandSettings) {
 
 @Composable
 fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
+    val palette = rememberGeminiPalette()
     val context = LocalContext.current
     val now = rememberAlignedWallNow(g.startedAt, countDown = false, active = g.status != GeminiLiveStatus.PAUSED)
     val statusText = when (g.status) {
@@ -312,13 +445,14 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
         GeminiLiveStatus.SPEAKING -> tr("Отвечает…", "Speaking…")
         GeminiLiveStatus.PAUSED -> tr("На паузе", "Paused")
     }
+    val tint = if (g.status == GeminiLiveStatus.SPEAKING) palette.tertiary else palette.primary
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(44.dp).clip(CircleShape).background(GeminiBlue.copy(alpha = 0.2f)),
+                Modifier.size(44.dp).clip(CircleShape).background(palette.container),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = GeminiBlue, modifier = Modifier.size(24.dp))
+                Icon(Icons.Rounded.AutoAwesome, null, tint = palette.onContainer, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -326,7 +460,7 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     g.subtitle.ifBlank { statusText },
-                    color = GeminiPurple,
+                    color = palette.secondary,
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -335,14 +469,14 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
             Spacer(Modifier.width(8.dp))
             Text(
                 formatDuration((now - g.startedAt).coerceAtLeast(0L)),
-                color = GeminiBlue,
+                color = tint,
                 fontSize = 16.sp,
                 style = Digits,
             )
         }
         Spacer(Modifier.height(14.dp))
         Equalizer(
-            color = GeminiBlue,
+            color = tint,
             playing = g.status != GeminiLiveStatus.PAUSED,
             animate = s.liveEqualizer && !s.reduceEffects,
             modifier = Modifier.fillMaxWidth().height(26.dp),
@@ -355,8 +489,8 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
                     icon = if (g.status == GeminiLiveStatus.PAUSED) Ios.play else Ios.pause,
                     text = if (g.status == GeminiLiveStatus.PAUSED) tr("Продолжить", "Resume") else tr("Пауза", "Pause"),
                     modifier = Modifier.weight(1f),
-                    bg = GeminiBlue.copy(alpha = 0.22f),
-                    fg = Color.White,
+                    bg = palette.container,
+                    fg = palette.onContainer,
                     compact = true,
                 ) { Controls.send(context, action) }
             }
@@ -364,6 +498,8 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
                 icon = Icons.Rounded.OpenInNew,
                 text = tr("Открыть", "Open"),
                 modifier = Modifier.weight(1f),
+                bg = palette.container.copy(alpha = 0.72f),
+                fg = palette.onContainer,
                 compact = true,
             ) {
                 if (!Controls.send(context, g.open)) Controls.openGemini(context) else Controls.collapse()

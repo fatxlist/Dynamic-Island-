@@ -3,6 +3,7 @@ package com.akira.island
 import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import com.akira.island.core.IslandBus
 import com.akira.island.core.Lang
 import com.akira.island.data.SettingsRepo
@@ -10,6 +11,7 @@ import com.akira.island.ui.SetTimerActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -35,6 +37,11 @@ class IslandApp : Application() {
                 }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        IslandBus.themeRevision.update { it + 1 }
     }
 
     @Suppress("DEPRECATION")

@@ -896,7 +896,7 @@ internal fun MessageCard(n: Notice, m: AppMessage, s: IslandSettings, @Suppress(
                             m.pkg != com.akira.island.service.GeminiLiveMonitor.PKG_BARD &&
                             (m.text.isNotBlank() || n.title.isNotBlank())
                         ) {
-                            TextAction(tr("В Gemini", "To Gemini"), GeminiBlue, size = 14.sp) {
+                            TextAction(tr("В Gemini", "To Gemini"), rememberGeminiPalette().primary, size = 14.sp) {
                                 Controls.shareToGemini(context, n.title, m.text)
                             }
                         }

@@ -844,7 +844,8 @@ internal fun IslandBody(
     val shape = remember(corner, s.notch, s.notchTopRadius, smoothing) {
         AnimatedIslandShape(corner, s.notch, s.notchTopRadius, smoothing)
     }
-    val accent = primary.surfaceAccent()
+    val geminiPalette = rememberGeminiPalette()
+    val accent = primary.surfaceAccent(geminiPalette)
     val frames = updateTransition(scene, label = "island")
     val gradientMedia = (primary as? Act.MediaA)?.m?.takeIf { expanded && s.playerGradient && !calibrating }
     val playerLightActive = gradientMedia != null
@@ -859,6 +860,41 @@ internal fun IslandBody(
     val playerHighlight = if (gradientMedia != null)
         Modifier.playerTouchHighlight(gradientMedia, playerTouch, s.reduceEffects) else Modifier
 
+    // Реакция Gemini: нижнее свечение, кромка и ореол цветами темы
+    val bodyScreenOn = if (preview) true else IslandBus.screenOn.collectAsState().value
+    val bodyGeminiOverlay = if (preview) null else IslandBus.geminiOverlay.collectAsState().value
+    val bodyGeminiLive = if (preview) null else IslandBus.geminiLive.collectAsState().value
+    val geminiRimActive = s.cardGemini && !calibrating && !s.reduceEffects && bodyScreenOn &&
+        (bodyGeminiOverlay != null || (bodyGeminiLive != null && bodyGeminiLive.status != GeminiLiveStatus.PAUSED))
+    var geminiAngle = 0f
+    var geminiPulse = 0.6f
+    if (geminiRimActive) {
+        val inf = rememberInfiniteTransition(label = "geminiRim")
+        geminiAngle = inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(2_800, easing = LinearEasing)),
+            label = "geminiAngle",
+        ).value
+        geminiPulse = inf.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1_100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "geminiPulse",
+        ).value
+    }
+    val lastGeminiAnim = remember { floatArrayOf(0f, 0.6f) }
+    val lastGeminiSpeaking = remember { booleanArrayOf(false) }
+    if (geminiRimActive) {
+        lastGeminiAnim[0] = geminiAngle
+        lastGeminiAnim[1] = geminiPulse
+        lastGeminiSpeaking[0] = bodyGeminiOverlay?.phase == GeminiPhase.SPEAKING ||
+            bodyGeminiLive?.status == GeminiLiveStatus.SPEAKING
+    }
+    val geminiAuraAlpha = animateFloatAsState(if (geminiRimActive) 1f else 0f, tween(320), label = "geminiAuraAlpha")
+    val geminiAuraVisible = !calibrating && !s.reduceEffects && (geminiRimActive || geminiAuraAlpha.value > 0.005f)
+    val geminiIntensity = if (lastGeminiSpeaking[0]) 1f else 0.82f
+
     // Свечение цвета обложки, пока играет музыка («Эффекты»): с треком цвет плавно меняется, с паузой гаснет
     val playingMedia = (primary as? Act.MediaA)?.m?.takeIf { it.playing }
     val lastArt = remember { arrayOf(Color.White) }
@@ -869,7 +905,7 @@ internal fun IslandBody(
     val glowClock = rememberFxClock(glowOn && s.glowPulse)
     val ambientOn = glowOn && s.glowAmbient && !s.glowCustomColor
     val ambient = if (ambientOn) remember { AmbientGlow() } else null
-    val glowFeature = s.fxGlow && !s.reduceEffects && !calibrating
+    val glowFeature = (s.fxGlow || geminiAuraVisible) && !s.reduceEffects && !calibrating
     val solidGlowShader = remember(glowFeature) {
         if (glowFeature && Build.VERSION.SDK_INT >= 33) runCatching { SolidGlowShader() }.getOrNull() else null
     }
@@ -1029,28 +1065,6 @@ internal fun IslandBody(
         onBackdropSampler?.invoke { reportBackdrop() }
         onDispose { onBackdropSampler?.invoke(null) }
     }
-    val bodyScreenOn = if (preview) true else IslandBus.screenOn.collectAsState().value
-    val bodyGeminiOverlay = if (preview) null else IslandBus.geminiOverlay.collectAsState().value
-    val bodyGeminiLive = if (preview) null else IslandBus.geminiLive.collectAsState().value
-    val geminiRimActive = s.cardGemini && !calibrating && !s.reduceEffects && bodyScreenOn &&
-        (bodyGeminiOverlay != null || (bodyGeminiLive != null && bodyGeminiLive.status != GeminiLiveStatus.PAUSED))
-    var geminiAngle = 0f
-    var geminiPulse = 0.6f
-    if (geminiRimActive) {
-        val inf = rememberInfiniteTransition(label = "geminiRim")
-        geminiAngle = inf.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(2_800, easing = LinearEasing)),
-            label = "geminiAngle",
-        ).value
-        geminiPulse = inf.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1_100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "geminiPulse",
-        ).value
-    }
     Box(
         Modifier
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
@@ -1069,17 +1083,25 @@ internal fun IslandBody(
                 reportBackdrop()
                 drawContent()
             } else Modifier)
-            .then(if (s.fxGlow && !s.reduceEffects && !calibrating) Modifier.drawBehind {
-                val opacity = glowAlpha.value
-                if (opacity <= 0f) return@drawBehind
+            .then(if ((s.fxGlow || geminiAuraVisible) && !s.reduceEffects && !calibrating) Modifier.drawBehind {
+                val gAlpha = geminiAuraAlpha.value.coerceIn(0f, 1f)
                 val radiusPx = corner.value.coerceAtLeast(0.dp).toPx()
-                val breath = if (s.glowPulse) glowBreath(glowClock.value) else 1f
-                val balance = if (s.glowBalance) glowBalance(glowTint.value, compact = !large) else 1f
-                val alpha = (opacity * breath * balance).coerceAtMost(1f)
-                if (ambientOn && ambient?.ready == true) {
-                    ambientIslandGlow(ambient, alpha, radiusPx, s.notch, s.glowStrength / 100f, s.glowSpread.dp, s.glowSoftness)
-                } else {
-                    islandGlow(glowTint.value, alpha, radiusPx, s.notch, s.glowStrength, s.glowSpread, s.glowSoftness,
+                val opacity = if (s.fxGlow) glowAlpha.value * (1f - gAlpha) else 0f
+                if (opacity > 0f) {
+                    val breath = if (s.glowPulse) glowBreath(glowClock.value) else 1f
+                    val balance = if (s.glowBalance) glowBalance(glowTint.value, compact = !large) else 1f
+                    val alpha = (opacity * breath * balance).coerceAtMost(1f)
+                    if (ambientOn && ambient?.ready == true) {
+                        ambientIslandGlow(ambient, alpha, radiusPx, s.notch, s.glowStrength / 100f, s.glowSpread.dp, s.glowSoftness)
+                    } else {
+                        islandGlow(glowTint.value, alpha, radiusPx, s.notch, s.glowStrength, s.glowSpread, s.glowSoftness,
+                            gpuShader = solidGlowShader, scratchPath = glowScratchPath)
+                    }
+                }
+                if (geminiAuraVisible && gAlpha > 0.005f) {
+                    islandGlow(geminiPalette.outerGlow,
+                        (gAlpha * (0.48f + 0.24f * lastGeminiAnim[1]) * geminiIntensity).coerceIn(0f, 1f),
+                        radiusPx, s.notch, 46, 12, 68,
                         gpuShader = solidGlowShader, scratchPath = glowScratchPath)
                 }
             } else Modifier)
@@ -1098,8 +1120,16 @@ internal fun IslandBody(
                 ),
             )
             .then(
-                if ((egg || geminiRimActive || (frames.isRunning && s.material == IslandMaterial.PLAIN && !expanded && !large && !s.notch && !s.reduceEffects)) && !calibrating) {
+                if ((egg || geminiAuraVisible || (frames.isRunning && s.material == IslandMaterial.PLAIN && !expanded && !large && !s.notch && !s.reduceEffects)) && !calibrating) {
                     Modifier.drawWithContent {
+                        if (geminiAuraVisible) {
+                            geminiBottomGlow(
+                                palette = geminiPalette,
+                                phaseAngle = lastGeminiAnim[0],
+                                pulse = lastGeminiAnim[1],
+                                intensity = geminiIntensity * geminiAuraAlpha.value,
+                            )
+                        }
                         drawContent()
                         if (frames.isRunning && s.material == IslandMaterial.PLAIN && !expanded && !large && !s.notch && !s.reduceEffects) {
                             val sensorW = minOf(size.width, compactGap(s).toPx())
@@ -1114,15 +1144,14 @@ internal fun IslandBody(
                             }
                         }
                         if (egg) eggRim(corner.value.coerceAtLeast(0.dp).toPx(), s.notch)
-                        if (geminiRimActive) {
-                            val speaking = bodyGeminiOverlay?.phase == GeminiPhase.SPEAKING ||
-                                bodyGeminiLive?.status == GeminiLiveStatus.SPEAKING
+                        if (geminiAuraVisible) {
                             geminiRim(
                                 corner = corner.value.coerceAtLeast(0.dp).toPx(),
                                 notch = s.notch,
-                                phaseAngle = geminiAngle,
-                                pulse = geminiPulse,
-                                intensity = if (speaking) 1f else 0.78f,
+                                phaseAngle = lastGeminiAnim[0],
+                                pulse = lastGeminiAnim[1],
+                                intensity = geminiIntensity * geminiAuraAlpha.value,
+                                palette = geminiPalette,
                             )
                         }
                     }
@@ -1571,7 +1600,7 @@ private fun perform(context: Context, action: TapAction, act: Act) {
 }
 
 /** Вторая активность — круглый пузырь справа от острова. */
-private fun Act.surfaceAccent(): Color? = when (this) {
+private fun Act.surfaceAccent(gemini: GeminiPalette): Color? = when (this) {
     is Act.MediaA -> m.accent
     is Act.NoticeA -> n.message?.accent ?: n.tint
     is Act.ChargingA, is Act.CallA -> Tints.Green
@@ -1579,9 +1608,9 @@ private fun Act.surfaceAccent(): Color? = when (this) {
     is Act.TorchA -> Tints.Yellow
     is Act.ProgressA, is Act.HotspotA -> Tints.Blue
     is Act.LiveA -> liveTint(l.kind)
-    is Act.GeminiOverlayA -> if (g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue
-    is Act.GeminiLiveA -> GeminiBlue
-    is Act.GeminiTaskA -> GeminiCyan
+    is Act.GeminiOverlayA -> if (g.phase == GeminiPhase.SPEAKING) gemini.tertiary else gemini.primary
+    is Act.GeminiLiveA -> if (g.status == GeminiLiveStatus.SPEAKING) gemini.tertiary else gemini.primary
+    is Act.GeminiTaskA -> gemini.secondary
     is Act.PairlyA -> p.accent
     is Act.AgyAgentA -> agyPhaseTint(a.phase)
     else -> null
@@ -1592,6 +1621,7 @@ private fun glowBreath(timeMs: Long): Float =
 
 @Composable
 private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
+    val geminiPalette = rememberGeminiPalette()
     val haptic = rememberHaptic(HapticKind.EXPAND)
     val pinHaptic = rememberHaptic(HapticKind.TICK)
     val previewTilt = LocalGlassTilt.current
@@ -1616,7 +1646,7 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
                 scaleX = bubbleSwell
                 scaleY = bubbleSwell
             }
-            .islandSurface(s, false, CircleShape, act.surfaceAccent(), tilt = { previewTilt ?: tilt.value }, autoKeyline = true)
+            .islandSurface(s, false, CircleShape, act.surfaceAccent(geminiPalette), tilt = { previewTilt ?: tilt.value }, autoKeyline = true)
             .then(wave)
             .then(if (gestures) Modifier.pointerInput(Unit) {
                 val down = 36.dp.toPx()
@@ -1696,20 +1726,20 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
             is Act.GeminiOverlayA -> Icon(
                 Icons.Rounded.AutoAwesome,
                 "Gemini",
-                tint = if (act.g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue,
+                tint = if (act.g.phase == GeminiPhase.SPEAKING) geminiPalette.tertiary else geminiPalette.primary,
                 modifier = Modifier.size(inner * 0.78f),
             )
-            is Act.GeminiLiveA -> Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.78f))
+            is Act.GeminiLiveA -> Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = if (act.g.status == GeminiLiveStatus.SPEAKING) geminiPalette.tertiary else geminiPalette.primary, modifier = Modifier.size(inner * 0.78f))
             is Act.GeminiTaskA -> {
                 val frac = if (act.t.max > 0) (act.t.progress.toFloat() / act.t.max).coerceIn(0f, 1f) else null
                 ProgressRing(
                     if (act.t.indeterminate) null else frac,
-                    GeminiCyan,
+                    geminiPalette.secondary,
                     Modifier.size(inner),
                     stroke = 2.4.dp,
                     animate = !s.reduceEffects,
                 )
-                Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.52f))
+                Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = geminiPalette.primary, modifier = Modifier.size(inner * 0.52f))
             }
             is Act.PairlyA -> {
                 ProgressRing(act.p.progress, act.p.accent, Modifier.size(inner), stroke = 2.5.dp)

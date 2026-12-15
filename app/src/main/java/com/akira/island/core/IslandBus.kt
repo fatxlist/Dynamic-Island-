@@ -29,6 +29,8 @@ object IslandBus {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val serviceRunning = MutableStateFlow(false)
+    /** Растёт при смене темы/обоев (Material You), чтобы остров перечитал акценты */
+    internal val themeRevision = MutableStateFlow(0)
     val expanded = MutableStateFlow(false)
     /** id активности, которую пользователь выбрал (например, кликом по пузырю) */
     val focus = MutableStateFlow<String?>(null)
