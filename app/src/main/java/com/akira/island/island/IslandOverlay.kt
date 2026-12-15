@@ -63,6 +63,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -137,6 +138,7 @@ import com.akira.island.data.BubbleSide
 import com.akira.island.data.Elasticity
 import com.akira.island.data.MessageStyle
 import com.akira.island.data.ExpandStyle
+import com.akira.island.data.IslandMaterial
 import com.akira.island.data.IslandSettings
 import com.akira.island.data.SettingsRepo
 import com.akira.island.data.shouldTimeOutIdle
@@ -436,8 +438,11 @@ fun IslandOverlay(
     if (secondary != null) lastSecondary[0] = secondary
     val bubbleVisible = secondary != null && !showExpanded
     // Место под пузырь читается при измерении: кадр анимации не пересобирает остров
-    val slot = animateDpAsState(if (bubbleVisible) compactCapsuleHeight(primary, s) + 6.dp else 0.dp,
-        islandSpec(s), label = "slot")
+    val slot = animateDpAsState(
+        if (bubbleVisible) compactCapsuleHeight(primary, s) + ISLANDCN_SPLIT_GAP_DP.dp else 0.dp,
+        islandTransitionSpec(s, if (bubbleVisible) IslandTransitionKind.SPLIT else IslandTransitionKind.UNSPLIT),
+        label = "slot",
+    )
 
     val pinAvailable = pinned != null && acts.any { it.id == pinned && !it.transient }
     LaunchedEffect(pinned, pinAvailable, s.bubble, s.bubbleGestures) {
@@ -574,6 +579,17 @@ internal fun CameraWakeTarget(s: IslandSettings, onBounds: (Rect) -> Unit, onWak
     }
 }
 
+private class BridgeGeometry {
+    var bodyX = 0f
+    var bodyY = 0f
+    var bodyW = 0f
+    var bodyH = 0f
+    var bubbleX = 0f
+    var bubbleY = 0f
+    var bubbleW = 0f
+    var bubbleH = 0f
+}
+
 @Composable
 internal fun IslandRow(
     slot: State<Dp>,
@@ -606,8 +622,28 @@ internal fun IslandRow(
     val below = if (moveBelow) (statusBarHeight() + 4.dp - s.topOffsetDp.dp).coerceAtLeast(0.dp) else 0.dp
     val drop = animateDpAsState(below, if (s.reduceEffects || s.expandStyle == ExpandStyle.INSTANT) snap() else islandSpec(s), label = "belowStatusBar")
     val reportCompactWidth: (Int) -> Unit = remember { { compactWidth.intValue = it } }
+    val bridgeGeom = remember { BridgeGeometry() }
+    val bridgePath = remember { Path() }
+    val bridgeMaxGapPx = with(LocalDensity.current) { ISLANDCN_BRIDGE_MAX_GAP_DP.dp.toPx() }
     Layout(
-        modifier = Modifier.padding(vertical = ISLAND_PAD_DP.dp),
+        modifier = Modifier
+            .padding(vertical = ISLAND_PAD_DP.dp)
+            .drawBehind {
+                if (s.material == IslandMaterial.PLAIN && !showExpanded && !calibrating && !s.reduceEffects &&
+                    bubbleAct != null && bridgeGeom.bodyH > 0f && bridgeGeom.bubbleH > 0f &&
+                    bridgeGeom.bodyH <= bubbleDiameter.toPx() * 1.25f && bridgeGeom.bodyW >= bridgeGeom.bodyH
+                ) {
+                    val ar = bridgeGeom.bodyH * 0.5f
+                    val br = bridgeGeom.bubbleH * 0.5f
+                    val ax = if (left) bridgeGeom.bodyX + ar else bridgeGeom.bodyX + bridgeGeom.bodyW - ar
+                    val ay = bridgeGeom.bodyY + ar
+                    val bx = if (left) bridgeGeom.bubbleX + bridgeGeom.bubbleW - br else bridgeGeom.bubbleX + br
+                    val by = bridgeGeom.bubbleY + br
+                    if (buildMetaballBridgePath(bridgePath, ax, ay, ar, bx, by, br, maxGap = bridgeMaxGapPx)) {
+                        drawPath(bridgePath, islandFill(s))
+                    }
+                }
+            },
         content = {
             BubbleSlot(bubbleVisible, bubbleAct, s, bubbleDiameter, onBubbleBounds, left)
             IslandBody(primary, showExpanded, s, lyrics, battery, calibrating, onBodyBounds,
@@ -619,7 +655,7 @@ internal fun IslandRow(
         val pad = ISLAND_PAD_DP.dp.roundToPx()
         val offset = s.offsetXDp.dp.roundToPx()
         val bubbleSpace = if (primary is Act.MediaA && !showExpanded && bubbleVisible &&
-            s.compactTrackInfo != CompactTrackInfo.NONE) (bubbleDiameter + 6.dp).roundToPx() else 0
+            s.compactTrackInfo != CompactTrackInfo.NONE) (bubbleDiameter + ISLANDCN_SPLIT_GAP_DP.dp).roundToPx() else 0
         val maxBodyWidth = if (wrapPreview || !constraints.hasBoundedWidth) Constraints.Infinity
             else islandBodyWidthLimit(constraints.maxWidth, pad, bubbleSpace)
         val loose = Constraints(maxWidth = maxBodyWidth, maxHeight = constraints.maxHeight)
@@ -632,6 +668,14 @@ internal fun IslandRow(
         layout(width, maxOf(body.height + dy, bubble.height).coerceIn(constraints.minHeight, constraints.maxHeight)) {
             val placement = islandPlacement(width, body.width, compactWidth.intValue, bubble.width,
                 slot.value.roundToPx(), pad, offset, left)
+            bridgeGeom.bodyX = placement.bodyX.toFloat()
+            bridgeGeom.bodyY = dy.toFloat()
+            bridgeGeom.bodyW = body.width.toFloat()
+            bridgeGeom.bodyH = body.height.toFloat()
+            bridgeGeom.bubbleX = placement.bubbleX.toFloat()
+            bridgeGeom.bubbleY = 0f
+            bridgeGeom.bubbleW = bubble.width.toFloat()
+            bridgeGeom.bubbleH = bubble.height.toFloat()
             bubble.place(placement.bubbleX, 0)
             body.place(placement.bodyX, dy)
         }
@@ -742,11 +786,9 @@ internal fun IslandBody(
     val expandedWidth = expandedWidth(conf.screenWidthDp.dp, s)
     val h = s.heightDp.dp
 
-    // Скругления — как в ролике: плеер и фонарик 46, навигатор 42, обновление 36, уведомление 32
+    // Скругления — как в islandcn (47.9 pt непрерывная кривая для раскрытого острова)
     val cornerDefault = when {
-        expanded && (primary is Act.MediaA || primary is Act.TorchA) -> 46.dp
-        expanded && primary is Act.LiveA -> 42.dp
-        expanded -> 44.dp
+        expanded -> ISLANDCN_EXPANDED_RADIUS_DP.dp
         primary is Act.NoticeA && primary.n.style == NoticeStyle.MESSAGE && s.messageStyle == MessageStyle.PILL -> 40.dp
         primary is Act.NoticeA && (primary.n.style == NoticeStyle.MESSAGE || primary.n.style == NoticeStyle.EGG) -> 32.dp
         primary is Act.NoticeA && primary.n.style == NoticeStyle.UPDATE -> 36.dp
@@ -763,11 +805,33 @@ internal fun IslandBody(
     val large = s.usesCardSurface(expanded, (primary as? Act.NoticeA)?.n?.style, detail)
     val radius = if (large) s.expandedCornerRadius else s.cornerRadius
     val cornerTarget = if (radius >= 0) radius.dp else cornerDefault
-    // Скругление читается при рисовании: кадр раскрытия перерисовывает рамку и стекло, а не пересобирает остров
-    val corner = animateDpAsState(cornerTarget, islandSpec(s, settle = !expanded), label = "corner")
-    val shape = remember(corner, s.notch, s.notchTopRadius) { AnimatedIslandShape(corner, s.notch, s.notchTopRadius) }
-    val accent = primary.surfaceAccent()
     val scene = primary.motionFrame(expanded)
+    var lastExpandFromPress by remember { mutableStateOf(false) }
+    var prevScene by remember { mutableStateOf(scene) }
+    val currentTransition = remember(scene, prevScene, lastExpandFromPress) {
+        classifyTransition(
+            fromIdle = prevScene.activityId == Act.Idle.id,
+            fromExpanded = prevScene.expanded,
+            toIdle = scene.activityId == Act.Idle.id,
+            toExpanded = scene.expanded,
+            fromPress = lastExpandFromPress,
+        )
+    }
+    LaunchedEffect(scene) {
+        prevScene = scene
+        if (!scene.expanded) lastExpandFromPress = false
+    }
+    // Скругление читается при рисовании: кадр раскрытия перерисовывает рамку и стекло, а не пересобирает остров
+    val corner = animateDpAsState(
+        cornerTarget,
+        islandTransitionSpec(s, currentTransition, settle = !expanded, isCorner = true),
+        label = "corner",
+    )
+    val smoothing = if (!s.usesBackdropBlur && !s.notch) ISLANDCN_CORNER_SMOOTHING else 0f
+    val shape = remember(corner, s.notch, s.notchTopRadius, smoothing) {
+        AnimatedIslandShape(corner, s.notch, s.notchTopRadius, smoothing)
+    }
+    val accent = primary.surfaceAccent()
     val frames = updateTransition(scene, label = "island")
     val gradientMedia = (primary as? Act.MediaA)?.m?.takeIf { expanded && s.playerGradient && !calibrating }
     val playerLightActive = gradientMedia != null
@@ -808,11 +872,11 @@ internal fun IslandBody(
         else animate(0f, 1f, animationSpec = tween(500, easing = FastOutSlowInEasing)) { value, _ -> ambient.progress = value }
     }
 
-    // «Как фрукт»: при раскрытии остров сплющивается и отпружинивает
+    // «Как фрукт»: при сильной упругости слегка сжимается и отпружинивает; по умолчанию работает точный press-swell из islandcn
     val jellyX = remember { Animatable(1f) }
     val jellyY = remember { Animatable(1f) }
     var firstRun by remember { mutableStateOf(true) }
-    val elastic = !s.notch && s.expandStyle == ExpandStyle.FRUIT && !s.reduceEffects && s.elasticity != Elasticity.NONE
+    val elastic = !s.notch && s.expandStyle == ExpandStyle.FRUIT && !s.reduceEffects && s.elasticity == Elasticity.HIGH
     LaunchedEffect(expanded, elastic) {
         if (firstRun || !elastic) {
             firstRun = false
@@ -831,6 +895,46 @@ internal fun IslandBody(
             jellyY.animateTo(1f + amp * dir, tween(82))
             jellyY.animateTo(1f, rebound)
         }
+    }
+    // Плавный press-swell, подпрыгивание тени при раскрытии, затухание кромки и подъём при сворачивании (islandcn)
+    val pressSwell = remember { Animatable(1f) }
+    LaunchedEffect(expanded) {
+        if (expanded && pressSwell.value != 1f) {
+            pressSwell.animateTo(1f, IslandCnMotion.PRESS_RELEASE.toSpec(islandSpeedScale(s), settle = true))
+        }
+    }
+    val shadowRamp = remember { Animatable(if (large) 1f else 0f) }
+    LaunchedEffect(large, lastExpandFromPress, s.reduceEffects, s.expandStyle) {
+        if (s.reduceEffects || s.expandStyle == ExpandStyle.INSTANT) {
+            shadowRamp.snapTo(if (large) 1f else 0f)
+        } else if (large) {
+            val ramp = if (lastExpandFromPress) IslandCnMotion.SHADOW_RAMP_PRESS else IslandCnMotion.SHADOW_RAMP
+            shadowRamp.animateTo(1f, ramp.toSpec(islandSpeedScale(s)))
+        } else {
+            shadowRamp.animateTo(0f, IslandCnMotion.SHADOW_RAMP.toSpec(islandSpeedScale(s), settle = true))
+        }
+    }
+    val keylineDip = remember { Animatable(1f) }
+    var wasExpandedForKeyline by remember { mutableStateOf(expanded) }
+    LaunchedEffect(expanded, s.reduceEffects, s.expandStyle) {
+        if (wasExpandedForKeyline && !expanded && !s.reduceEffects && s.expandStyle != ExpandStyle.INSTANT) {
+            keylineDip.animateTo(0.15f, tween((250 * islandSpeedScale(s)).toInt().coerceAtLeast(80), easing = FastOutSlowInEasing))
+            keylineDip.animateTo(1f, tween((850 * islandSpeedScale(s)).toInt().coerceAtLeast(150), easing = FastOutSlowInEasing))
+        } else if (!expanded) {
+            keylineDip.snapTo(1f)
+        }
+        wasExpandedForKeyline = expanded
+    }
+    val collapseLift = remember { Animatable(0f) }
+    var wasExpandedForLift by remember { mutableStateOf(expanded) }
+    LaunchedEffect(expanded, s.reduceEffects, s.expandStyle) {
+        if (wasExpandedForLift && !expanded && !s.reduceEffects && s.expandStyle == ExpandStyle.FRUIT) {
+            collapseLift.animateTo(-IslandCnMotion.COLLAPSE_LIFT_DP, tween((160 * islandSpeedScale(s)).toInt().coerceAtLeast(60), easing = FastOutSlowInEasing))
+            collapseLift.animateTo(0f, IslandCnMotion.SHAPE_COLLAPSE.toSpec(islandSpeedScale(s), settle = true))
+        } else {
+            collapseLift.snapTo(0f)
+        }
+        wasExpandedForLift = expanded
     }
     // Оттягивание вниз пальцем
     val pull = remember { Animatable(0f) }
@@ -900,9 +1004,9 @@ internal fun IslandBody(
         }
     }
     if (onBackdropMotion != null) {
-        val moving = frames.isRunning || jellyX.isRunning || jellyY.isRunning || pull.isRunning ||
-            pull.value != 0f || shake.isRunning || shake.value != 0f || corner.value != cornerTarget ||
-            egg || PayFx.pop.floatValue != 1f
+        val moving = frames.isRunning || jellyX.isRunning || jellyY.isRunning || pressSwell.isRunning ||
+            collapseLift.isRunning || pull.isRunning || pull.value != 0f || shake.isRunning ||
+            shake.value != 0f || corner.value != cornerTarget || egg || PayFx.pop.floatValue != 1f
         SideEffect { onBackdropMotion(moving) }
         DisposableEffect(onBackdropMotion) { onDispose { onBackdropMotion(false) } }
     }
@@ -938,10 +1042,12 @@ internal fun IslandBody(
             .graphicsLayer {
                 // Пасхалка: остров подпрыгивает в такт песни; оплата прошла — на миг подрастает
                 val bump = if (preview) 1f else Egg.bump() * PayFx.pop.floatValue
-                scaleX = if (s.notch) 1f else jellyX.value * (1f + 0.03f * pull.value) * bump
-                scaleY = if (s.notch) 1f else jellyY.value * (1f + 0.08f * pull.value) * bump
+                val swell = if (s.notch) 1f else pressSwell.value
+                scaleX = (if (s.notch) 1f else jellyX.value * (1f + 0.03f * pull.value) * bump) * swell
+                scaleY = (if (s.notch) 1f else jellyY.value * (1f + 0.08f * pull.value) * bump) * swell
                 translationX = shake.value.dp.toPx()
-                transformOrigin = TransformOrigin(0.5f, 0f)
+                translationY = collapseLift.value.dp.toPx()
+                transformOrigin = TransformOrigin(0.5f, if (!expanded && swell > 1.001f) 0.5f else 0f)
             }
             .onGloballyPositioned { backdropCoordinates[0] = it; reportBackdrop() }
             .then(if (s.usesBackdropBlur && !preview && onBackdropShape != null && onBackdropSampler == null) Modifier.drawWithContent {
@@ -964,14 +1070,34 @@ internal fun IslandBody(
             } else Modifier)
             .then(
                 if (calibrating) Modifier.clip(shape).background(CalibrationRed).border(2.dp, Color.White, shape)
-                else Modifier.islandSurface(s, large, shape, accent,
-                    tilt = { previewTilt ?: tilt.value }, sheen = { sheen.value },
-                    artworkBackdrop = playerBackdrop, touchHighlight = playerHighlight, rotation = cardRotation),
+                else Modifier.islandSurface(
+                    s, large, shape, accent,
+                    tilt = { previewTilt ?: tilt.value },
+                    sheen = { sheen.value },
+                    artworkBackdrop = playerBackdrop,
+                    touchHighlight = playerHighlight,
+                    rotation = cardRotation,
+                    shadowStrength = { shadowRamp.value },
+                    autoKeyline = primary !is Act.Idle || expanded,
+                    keylineAlpha = { keylineDip.value },
+                ),
             )
             .then(
-                if ((egg || geminiRimActive) && !calibrating) {
+                if ((egg || geminiRimActive || (frames.isRunning && s.material == IslandMaterial.PLAIN && !expanded && !large && !s.notch && !s.reduceEffects)) && !calibrating) {
                     Modifier.drawWithContent {
                         drawContent()
+                        if (frames.isRunning && s.material == IslandMaterial.PLAIN && !expanded && !large && !s.notch && !s.reduceEffects) {
+                            val sensorW = minOf(size.width, compactGap(s).toPx())
+                            val sensorH = minOf(size.height, s.heightDp.dp.toPx())
+                            if (sensorW > 0f && sensorH > 0f) {
+                                drawRoundRect(
+                                    color = Color(s.color),
+                                    topLeft = Offset((size.width - sensorW) * 0.5f, (size.height - sensorH) * 0.5f),
+                                    size = Size(sensorW, sensorH),
+                                    cornerRadius = CornerRadius(sensorH * 0.5f, sensorH * 0.5f),
+                                )
+                            }
+                        }
                         if (egg) eggRim(corner.value.coerceAtLeast(0.dp).toPx(), s.notch)
                         if (geminiRimActive) {
                             val speaking = bodyGeminiOverlay?.phase == GeminiPhase.SPEAKING ||
@@ -1011,12 +1137,45 @@ internal fun IslandBody(
                 }
                 val onLong: ((Offset) -> Unit)? = if (!longOn) null else {
                     { _: Offset ->
-                        haptic()
+                        if (settings.longPressAction == TapAction.EXPAND) {
+                            lastExpandFromPress = true
+                            expandHaptic()
+                            scope.launch {
+                                pressSwell.animateTo(1f, IslandCnMotion.PRESS_RELEASE.toSpec(islandSpeedScale(settings), settle = true))
+                            }
+                        } else {
+                            haptic()
+                        }
                         perform(context, settings.longPressAction, current)
                     }
                 }
                 detectTapGestures(
-                    onPress = { haptic() },
+                    onPress = {
+                        haptic()
+                        val swellActive = !isExpanded && !settings.notch && !settings.reduceEffects && settings.expandStyle != ExpandStyle.INSTANT
+                        var swellJob: kotlinx.coroutines.Job? = null
+                        if (swellActive) {
+                            val isIdleNow = current is Act.Idle
+                            swellJob = scope.launch {
+                                val target = if (isIdleNow) 1.09f else IslandCnMotion.PRESS_SWELL_VISUAL
+                                launch {
+                                    pressSwell.animateTo(target, IslandCnMotion.PRESS_SWELL.toSpec(islandSpeedScale(settings)))
+                                }
+                                if (isIdleNow) {
+                                    delay(IslandCnMotion.IDLE_HOLD_RETURN_MS)
+                                    pressSwell.animateTo(1f, IslandCnMotion.PRESS_IDLE_RELEASE.toSpec(islandSpeedScale(settings)))
+                                }
+                            }
+                        }
+                        tryAwaitRelease()
+                        swellJob?.cancel()
+                        if (swellActive && !isExpanded) {
+                            val releaseSpring = if (current is Act.Idle) IslandCnMotion.PRESS_IDLE_RELEASE else IslandCnMotion.PRESS_RELEASE
+                            scope.launch {
+                                pressSwell.animateTo(1f, releaseSpring.toSpec(islandSpeedScale(settings), settle = true))
+                            }
+                        }
+                    },
                     onTap = { onTap(context, current, isExpanded, settings) },
                     onDoubleTap = onDouble,
                     onLongPress = onLong,
@@ -1100,6 +1259,13 @@ internal fun IslandBody(
             transitionSpec = {
                 val resizing = initialState.expanded != targetState.expanded
                 val softCard = s.softExpansion && (initialState.expanded || targetState.expanded)
+                val transitionKind = classifyTransition(
+                    fromIdle = initialState.activityId == Act.Idle.id,
+                    fromExpanded = initialState.expanded,
+                    toIdle = targetState.activityId == Act.Idle.id,
+                    toExpanded = targetState.expanded,
+                    fromPress = lastExpandFromPress,
+                )
                 val change = when {
                     s.expandStyle == ExpandStyle.INSTANT -> EnterTransition.None togetherWith ExitTransition.None
                     softCard -> softContentChange(s, resizing, targetState.expanded)
@@ -1111,7 +1277,8 @@ internal fun IslandBody(
                 change.using(SizeTransform(clip = true) { _, _ ->
                     // A new compact activity can replace the target before the island has finished closing.
                     // Settle without a bounce so the shape cannot shrink through the compact capsule.
-                    if (softCard) softExpansionSpec(s, resizing) else islandSpec(s, settle = !targetState.expanded)
+                    if (softCard) softExpansionSpec(s, resizing)
+                    else islandTransitionSpec(s, transitionKind, settle = !targetState.expanded)
                 })
             },
         ) { frame ->
@@ -1217,19 +1384,37 @@ private fun AnimatedVisibilityScope.classicFlow(s: IslandSettings): Modifier {
 @Composable
 private fun AnimatedVisibilityScope.liquidFlow(key: Frame, frames: Transition<Frame>, widths: HashMap<Frame, Int>, s: IslandSettings): Modifier {
     val blurCache = remember { BlurEffectCache() }
-    // «Другое» содержимое: для нового — прежнее, для уходящего — новое. Если на полпути направление
-    // сменилось (раскрыли и тут же свернули), «другое» остаётся прежним — масштаб идёт дальше без скачка
     val target = frames.targetState
     val other = if (key == target) frames.currentState else target
     val from = remember { arrayOfNulls<Frame>(1) }
     if (other != key) from[0] = other
+    val kind = classifyTransition(
+        fromIdle = frames.currentState.activityId == Act.Idle.id,
+        fromExpanded = frames.currentState.expanded,
+        toIdle = target.activityId == Act.Idle.id,
+        toExpanded = target.expanded,
+    )
+    val timing = contentTimingFor(kind)
+    val speedScale = islandSpeedScale(s)
     // 0 — содержимого ещё (или уже) нет, 1 — оно на месте; читается только при рисовании
-    val presence = transition.animateFloat({ islandSpec(s) }, label = "presence") { if (it == EnterExitState.Visible) 1f else 0f }
+    val presence = transition.animateFloat({ islandTransitionSpec(s, kind) }, label = "presence") {
+        if (it == EnterExitState.Visible) 1f else 0f
+    }
     // Проявление и таяние — своя пружина, быстрее и без отскока: новое видно уже в начале хода
-    val fade = transition.animateFloat({ fadeSpec(s) }, label = "fade") { if (it == EnterExitState.Visible) 1f else 0f }
+    val fade = transition.animateFloat(
+        transitionSpec = {
+            if (s.expandStyle == ExpandStyle.INSTANT) snap()
+            else if (s.reduceEffects) tween(IslandCnMotion.REDUCED_DURATION_MS)
+            else {
+                val resp = if (targetState == EnterExitState.Visible) timing.enterResponse else timing.exitResponse
+                spring(dampingRatio = 1f, stiffness = IslandCnSpring(resp, 1f).stiffness(speedScale))
+            }
+        },
+        label = "fade",
+    ) { if (it == EnterExitState.Visible) 1f else 0f }
     DisposableEffect(key) { onDispose { widths.remove(key) } }
     val zoom = !s.reduceEffects
-    val blurDp = if (s.reduceEffects || !s.fxBlur) 0f else 8f
+    val blurDp = if (s.reduceEffects || !s.fxBlur) 0f else if (key == target) timing.enterBlurDp else timing.exitBlurDp
     return Modifier.layout { measurable, constraints ->
         val content = measurable.measure(constraints)
         widths[key] = content.width
@@ -1239,14 +1424,14 @@ private fun AnimatedVisibilityScope.liquidFlow(key: Frame, frames: Transition<Fr
                 alpha = fade.value.coerceIn(0f, 1f)
                 val ow = from[0]?.let { widths[it] }
                 if (zoom && ow != null && content.width > 0) {
-                    val k = (ow.toFloat() / content.width).coerceIn(0.82f, 1.14f)
+                    val k = (ow.toFloat() / content.width).coerceIn(timing.enterScale, 1.14f)
                     scaleX = k + (1f - k) * p
                     scaleY = scaleX
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
-                // Размытие сильное в начале и сходит к концу хода, а не тянется до последнего кадра
-                val rest = (1f - p).coerceAtLeast(0f)
-                blurLayer(blurDp * rest * sqrt(rest), blurCache)
+                // Размытие сходит чуть раньше полной непрозрачности, как в islandcn
+                val clear = ((1f - p - 0.08f) / 0.92f).coerceIn(0f, 1f).pow(timing.sharpen)
+                blurLayer(blurDp * clear, blurCache)
             }
         }
     }
@@ -1384,10 +1569,21 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
     val isLeft by rememberUpdatedState(s.bubbleSide == BubbleSide.LEFT)
     val gestures = s.bubbleGestures && !LocalIslandPreview.current
     val wave = (act as? Act.ChargingA)?.waveStartedAt?.let { chargingWave(s, it) } ?: Modifier
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val bubbleSwell by animateFloatAsState(
+        if (pressed && !s.reduceEffects) IslandCnMotion.BUBBLE_SWELL_TARGET else 1f,
+        IslandCnMotion.BUBBLE_SWELL.toSpec(islandSpeedScale(s)),
+        label = "bubbleSwell",
+    )
     Box(
         Modifier
             .size(h)
-            .islandSurface(s, false, CircleShape, act.surfaceAccent(), tilt = { previewTilt ?: tilt.value })
+            .graphicsLayer {
+                scaleX = bubbleSwell
+                scaleY = bubbleSwell
+            }
+            .islandSurface(s, false, CircleShape, act.surfaceAccent(), tilt = { previewTilt ?: tilt.value }, autoKeyline = true)
             .then(wave)
             .then(if (gestures) Modifier.pointerInput(Unit) {
                 val down = 36.dp.toPx()
@@ -1418,7 +1614,7 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
                     dy += amount.y
                 }
             } else Modifier)
-            .clickable {
+            .clickable(interaction, indication = null) {
                 haptic()
                 Controls.expand(act.expansionTarget)
             },
@@ -1567,11 +1763,46 @@ fun islandShape(corner: Dp, notch: Boolean): RoundedCornerShape =
     if (notch) RoundedCornerShape(0.dp, 0.dp, corner, corner) else RoundedCornerShape(corner)
 
 /** Форма острова со скруглением из анимации: рамка и стекло читают его при рисовании и обновляются без пересборки. */
-internal class AnimatedIslandShape(private val corner: State<Dp>, private val notch: Boolean, private val topRadius: Int) : Shape {
+internal class AnimatedIslandShape(
+    private val corner: State<Dp>,
+    private val notch: Boolean,
+    private val topRadius: Int,
+    private val smoothing: Float = 0f,
+) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val bottom = corner.value.coerceAtLeast(0.dp)
         val top = if (notch) topRadius.coerceAtLeast(0).dp else bottom
+        if (smoothing > 0f) {
+            val topPx = with(density) { top.toPx() }
+            val bottomPx = with(density) { bottom.toPx() }
+            if (topPx > 0f || bottomPx > 0f) {
+                val path = Path()
+                buildContinuousRectPath(path, 0f, 0f, size.width, size.height, topPx, bottomPx, smoothing)
+                return Outline.Generic(path)
+            }
+        }
         return RoundedCornerShape(top, top, bottom, bottom).createOutline(size, layoutDirection, density)
+    }
+
+    fun createInsetPath(size: Size, density: Density, topInset: Float, rightInset: Float, bottomInset: Float, leftInset: Float): Path {
+        val bottom = corner.value.coerceAtLeast(0.dp)
+        val top = if (notch) topRadius.coerceAtLeast(0).dp else bottom
+        val topPx = with(density) { top.toPx() }
+        val bottomPx = with(density) { bottom.toPx() }
+        val rt = (topPx - maxOf(topInset, leftInset, rightInset)).coerceAtLeast(0f)
+        val rb = (bottomPx - maxOf(bottomInset, leftInset, rightInset)).coerceAtLeast(0f)
+        val path = Path()
+        buildContinuousRectPath(
+            path,
+            leftInset,
+            topInset,
+            (size.width - leftInset - rightInset).coerceAtLeast(0f),
+            (size.height - topInset - bottomInset).coerceAtLeast(0f),
+            rt,
+            rb,
+            smoothing,
+        )
+        return path
     }
 }
 
@@ -1579,11 +1810,11 @@ internal class AnimatedIslandShape(private val corner: State<Dp>, private val no
 fun islandFill(s: IslandSettings): Color = Color(s.color).let { it.copy(alpha = it.alpha * s.islandOpacity.coerceIn(10, 100) / 100f) }
 
 /**
- * Ширина раскрытого острова и широких плашек: почти во всю ширину экрана, уже — по «Ширине раскрытого острова»,
- * но не уже капсулы и не шире экрана.
+ * Ширина раскрытого острова и широких плашек: по 13.83 dp с каждой стороны (как в islandcn / iPhone),
+ * уже — по «Ширине раскрытого острова», но не уже капсулы и не шире экрана.
  */
 fun expandedWidth(screen: Dp, s: IslandSettings): Dp {
-    val full = (screen - 22.dp).coerceAtMost(460.dp)
+    val full = (screen - (ISLANDCN_EXPANDED_SIDE_INSET_DP * 2f).dp).coerceAtMost(402.dp)
     return (full * (s.expandedWidthPercent.coerceIn(60, 100) / 100f)).coerceAtLeast((s.widthDp.dp + 60.dp).coerceAtMost(full))
 }
 

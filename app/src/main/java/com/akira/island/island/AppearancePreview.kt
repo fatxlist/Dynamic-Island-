@@ -82,7 +82,7 @@ fun AppearancePreview(s: IslandSettings, card: Boolean, scene: PreviewScene, eve
             LocalPreviewKeyguard provides previewKeyguard) {
             IslandTheme {
                 val pair = twoActivities && !card && (scene == PreviewScene.MUSIC || scene == PreviewScene.TIMER)
-                val slot = animateDpAsState(if (pair && settings.bubble) activeHeight(settings) + 6.dp else 0.dp, islandSpec(settings), label = "previewBubble")
+                val slot = animateDpAsState(if (pair && settings.bubble) activeHeight(settings) + ISLANDCN_SPLIT_GAP_DP.dp else 0.dp, islandSpec(settings), label = "previewBubble")
                 if (pair) {
                     IslandRow(slot, settings, if (settings.preferMusic) Act.MediaA(media) else Act.TimerA(timer), false, null,
                         BatteryInfo(72), settings.bubble, if (settings.preferMusic) Act.TimerA(timer) else Act.MediaA(media), false, {}, {})

@@ -327,12 +327,11 @@ data class IslandSettings(
     /** Поставили будильник — плашка со временем подъёма */
     val evAlarmSet: Boolean = true,
 
-    // Размер и положение, dp. Камера Android меньше, чем у iPhone (там капсула 126×37), поэтому и остров
-    // по умолчанию меньше; ширина и высота настраиваются в «Положении и размере»
-    val width: Int = 104,
-    val height: Int = 31,
+    // Размер и положение, dp. По умолчанию подогнано 1:1 под iPhone / islandcn и вырез Pixel 10 (frankel)
+    val width: Int = 120,
+    val height: Int = 37,
     val offsetX: Int = 0,
-    val offsetY: Int = 11,
+    val offsetY: Int = 10,
     /** Independent edge trim for waterdrop cutouts; old notch placements retain their zero offset. */
     val notchOffsetY: Int = 0,
     /**
@@ -341,13 +340,13 @@ data class IslandSettings(
      */
     val notch: Boolean = false,
     /** Свободное место над камерой посередине капсулы, куда не заходит содержимое */
-    val cameraGap: Int = 34,
+    val cameraGap: Int = 36,
     /** Насколько капсула с активностью (музыка, таймер, зарядка) толще пустой */
-    val activeExtra: Int = 6,
+    val activeExtra: Int = 0,
     /** На сколько свёрнутая капсула с активностью (навигатор, фонарик, музыка) шире спокойной; 0 — такая же */
-    val activeWidth: Int = 40,
+    val activeWidth: Int = 56,
     // Нет в старых настройках → 1, тогда размеры переносятся на новые
-    val layoutVersion: Int = 1,
+    val layoutVersion: Int = 6,
 
     // Цвета
     val color: Long = 0xFF000000,
@@ -355,7 +354,7 @@ data class IslandSettings(
     val outlineColor: Long = 0xFF3A3A40,
     val outlineWidth: Float = 1f,
     val outlineFromArt: Boolean = true,
-    val shadow: Boolean = false,
+    val shadow: Boolean = true,
 
     // Цвет кнопок в карточке уведомления
     val accentMode: AccentMode = AccentMode.DEFAULT,
@@ -420,9 +419,9 @@ data class IslandSettings(
     val batterySaver: Boolean = false,
 
     // Жесты
-    val tapAction: TapAction = TapAction.EXPAND,
+    val tapAction: TapAction = TapAction.OPEN_APP,
     val doubleTapAction: TapAction = TapAction.NOTHING,
-    val longPressAction: TapAction = TapAction.OPEN_APP,
+    val longPressAction: TapAction = TapAction.EXPAND,
     val swipeTracks: Boolean = true,
     val swipeExpand: Boolean = true,
 
@@ -519,7 +518,7 @@ data class IslandSettings(
     val expandBelowStatusBar: Boolean = false,
     val bubbleGestures: Boolean = false,
     val hideWhenSourceOpen: Boolean = false,
-    val collapseOnShade: Boolean = false,
+    val collapseOnShade: Boolean = true,
     val hideOnAod: Boolean = false,
     val hideWhileRecording: Boolean = false,
     val evVpn: Boolean = false,
@@ -562,7 +561,7 @@ data class IslandSettings(
     val mediaOnlySelectedApps: Boolean = false,
     val mediaAllowedApps: Set<String> = emptySet(),
     val idleNetworkRate: Boolean = false,
-    val playerGradient: Boolean = true,
+    val playerGradient: Boolean = false,
 
     // Tenths of a dp. Null preserves the whole-dp values saved by earlier versions.
     val fineWidth: Int? = null,
@@ -722,6 +721,7 @@ object SettingsRepo {
             }
         }
         migrateTo5()
+        migrateTo6()
     }
 
     fun finishSetup(version: String) {
@@ -743,6 +743,26 @@ object SettingsRepo {
     private fun migrateTo5() {
         if (current.layoutVersion >= 5) return
         update { copy(landscape = if (hideInLandscape) LandscapeMode.HIDE else LandscapeMode.TOP, layoutVersion = 5) }
+    }
+
+    /** Upgrade untouched v4/v5 defaults to 1:1 iPhone / islandcn & Pixel 10 dimensions. */
+    private fun migrateTo6() {
+        if (current.layoutVersion >= 6) return
+        val d = IslandSettings()
+        update {
+            val untouchedSize = width == 104 && height == 31 && fineWidth == null && fineHeight == null
+            copy(
+                width = if (untouchedSize) d.width else width,
+                height = if (untouchedSize) d.height else height,
+                offsetY = if (untouchedSize && offsetY == 11) d.offsetY else offsetY,
+                cameraGap = if (untouchedSize && cameraGap == 34) d.cameraGap else cameraGap,
+                activeExtra = if (untouchedSize && activeExtra == 6) d.activeExtra else activeExtra,
+                activeWidth = if (untouchedSize && activeWidth == 40) d.activeWidth else activeWidth,
+                shadow = if (untouchedSize && !outline) d.shadow else shadow,
+                playerGradient = if (untouchedSize) d.playerGradient else playerGradient,
+                layoutVersion = 6,
+            )
+        }
     }
 
     fun update(block: IslandSettings.() -> IslandSettings) {
@@ -842,9 +862,14 @@ internal fun IslandSettings.fittedToCutout(
     val cwDp = (cutoutRightPx - cutoutLeftPx) / density
     val chDp = (cutoutBottomPx - cutoutTopPx) / density
     val centerOffsetDp = ((cutoutLeftPx + cutoutRightPx) / 2f - screenWidthPx / 2f) / density
-    val targetHeightDp = (chDp + 4f).coerceIn(28f, 44f)
-    val targetTopDp = ((cutoutTopPx + cutoutBottomPx) / 2f / density - targetHeightDp / 2f).coerceIn(0f, 80f)
-    val targetWidthDp = maxOf(104f, cwDp * 3.2f).coerceIn(90f, 160f)
+    val targetHeightDp = maxOf(36.8f, chDp + 4f).coerceIn(36.8f, 44f)
+    val topCenterDp = if (cutoutTopPx <= 0) {
+        (cutoutBottomPx / density - cwDp / 2f).coerceAtLeast(chDp / 2f)
+    } else {
+        (cutoutTopPx + cutoutBottomPx) / 2f / density
+    }
+    val targetTopDp = (topCenterDp - targetHeightDp / 2f).coerceIn(0f, 80f)
+    val targetWidthDp = maxOf(120f, cwDp * 3.8f).coerceIn(104f, 160f)
     val fineW = (targetWidthDp * 10f).roundToInt().coerceIn(500, 4000)
     val fineH = (targetHeightDp * 10f).roundToInt().coerceIn(180, 900)
     val fineX = (centerOffsetDp * 10f).roundToInt().coerceIn(-2000, 2000)

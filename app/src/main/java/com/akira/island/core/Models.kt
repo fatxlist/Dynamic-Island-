@@ -363,7 +363,7 @@ data class Notice(
 }
 
 object Tints {
-    val Green = Color(0xFF34C759)
+    val Green = Color(0xFF32D74B)
     val Red = Color(0xFFFF453A)
     val Blue = Color(0xFF0A84FF)
     val Orange = Color(0xFFFF9F0A)
@@ -372,6 +372,8 @@ object Tints {
     val Teal = Color(0xFF64D2FF)
     val Gray = Color(0xFF8E8E93)
     val Lavender = Color(0xFFC6C3F7)
+    val SecondaryInk = Color(0x9EEBEBF5)
+    val Track = Color(0x29FFFFFF)
 }
 
 fun formatDuration(ms: Long): String {

@@ -630,7 +630,7 @@ fun Art(art: ImageBitmap?, size: Dp, corner: Dp, modifier: Modifier = Modifier) 
     Box(
         modifier
             .size(size)
-            .clip(RoundedCornerShape(corner))
+            .clip(ContinuousRoundedShape(corner))
             .background(Color(0xFF2C2C2E)),
         contentAlignment = Alignment.Center,
     ) {
@@ -925,7 +925,10 @@ fun Modifier.islandEdgeOutline(shape: Shape, color: Color, top: Dp, right: Dp, b
             }
             is Outline.Generic -> {
                 outer.addPath(outline.path)
-                if (hasInside) inner.addRect(Rect(l, t, size.width - r, size.height - b))
+                if (hasInside) {
+                    if (shape is AnimatedIslandShape) inner.addPath(shape.createInsetPath(size, this, t, r, b, l))
+                    else inner.addRect(Rect(l, t, size.width - r, size.height - b))
+                }
             }
         }
         onDrawWithContent {

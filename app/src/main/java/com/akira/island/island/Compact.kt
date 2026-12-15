@@ -187,7 +187,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
     val gap = compactGap(s)
     val side = sideMax(s)
     val baseW = s.widthDp.dp + s.activeWidth.dp
-    val icon = h * 0.5f
+    val icon = h * 0.595f
     when (act) {
         // Пустая капсула: при желании часы слева от камеры, актуальный заряд справа.
         is Act.Idle -> {
@@ -240,7 +240,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         is Act.HotspotA -> CompactRow(h, gap, side,
             left = { Icon(Icons.Rounded.WifiTethering, tr("Точка доступа", "Hotspot"), tint = Tints.Blue, modifier = Modifier.size(icon)) },
             right = { Text(act.status.clients?.toString() ?: tr("Вкл", "On"), color = Color.White,
-                fontSize = 17.sp, style = Digits) },
+                fontSize = 15.sp, style = Digits) },
             baseWidth = baseW,
         )
 
@@ -257,7 +257,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
                             transformOrigin = TransformOrigin(0.5f, 0.1f)
                         })
                     },
-                    right = { Text(tr("Таймер", "Timer"), color = Tints.Orange, fontSize = 16.sp, fontWeight = FontWeight.SemiBold.island) },
+                    right = { Text(tr("Таймер", "Timer"), color = Tints.Orange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold.island) },
                     baseWidth = baseW,
                 )
             } else {
@@ -265,7 +265,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
                 val color = if (left <= 10_000 && !act.t.paused) Tints.Red else Tints.Orange
                 CompactRow(h, gap, side * 1.4f,
                     left = { Icon(act.t.statusIcon, if (act.t.paused) tr("Пауза", "Paused") else tr("Таймер", "Timer"), tint = color, modifier = Modifier.size(icon)) },
-                    right = { TimeText(formatDuration(left + 999), color, 18, FontWeight.Bold.island) },
+                    right = { TimeText(formatDuration(left + 999), color, 15, FontWeight.SemiBold.island) },
                     baseWidth = baseW,
                 )
             }
@@ -275,7 +275,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
             val now = rememberAlignedNow((act.w.startedAt ?: 0L) - act.w.accumulated, countDown = false, active = act.w.running)
             CompactRow(h, gap, side * 1.4f,
                 left = { Icon(act.w.statusIcon, if (act.w.running) tr("Секундомер", "Stopwatch") else tr("Пауза", "Paused"), tint = Tints.Orange, modifier = Modifier.size(icon)) },
-                right = { TimeText(formatDuration(act.w.elapsed(now)), Tints.Orange, 18, FontWeight.Bold.island) },
+                right = { TimeText(formatDuration(act.w.elapsed(now)), Tints.Orange, 15, FontWeight.SemiBold.island) },
                 baseWidth = baseW,
             )
         }
@@ -295,7 +295,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
                         else -> AppIcon(act.c.icon, h * 0.56f, Ios.timer, tint)
                     }
                 },
-                right = { TimeText(formatDuration(act.c.elapsed(now)), tint, 18, FontWeight.Bold.island) },
+                right = { TimeText(formatDuration(act.c.elapsed(now)), tint, 15, FontWeight.SemiBold.island) },
                 baseWidth = baseW,
             )
         }
@@ -369,7 +369,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         // «История уведомлений»: значки приложений, от которых что-то ждёт, и сколько всего
         is Act.InboxA -> CompactRow(h, gap, side * 1.4f,
             left = { AppStack(act.items, h * 0.56f, islandFill(s)) },
-            right = { TimeText("${act.items.size}", Tints.Blue, 16) },
+            right = { TimeText("${act.items.size}", Tints.Blue, 15) },
             baseWidth = baseW,
         )
 
@@ -385,7 +385,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
 }
 
 @Composable
-private fun TimeText(text: String, color: Color, size: Int = 16, weight: FontWeight = FontWeight.SemiBold.island) {
+private fun TimeText(text: String, color: Color, size: Int = 15, weight: FontWeight = FontWeight.SemiBold.island) {
     Text(text, color = color, fontSize = size.sp, style = Digits.copy(fontWeight = weight), maxLines = 1, softWrap = false)
 }
 
@@ -450,7 +450,7 @@ fun CompactRow(
         },
     ) { measurables, constraints ->
         val hPx = h.roundToPx()
-        val pad = (h * 0.3f).roundToPx()
+        val pad = (h * 0.20f).roundToPx()
         val gapPx = gap.roundToPx()
         val loose = Constraints(maxWidth = side.roundToPx().coerceAtLeast(1), maxHeight = hPx)
         val l = measurables[0].measure(loose)
@@ -483,12 +483,12 @@ fun CompactRow(
 @Composable
 private fun MediaCompact(m: MediaInfo, s: IslandSettings) {
     val h = activeHeight(s)
-    val art = h * 0.58f
+    val art = h * 0.60f
     val accent by animateColorAsState(m.accent, tween(400), label = "accent")
     val info = s.compactTrackInfo
     if (info == CompactTrackInfo.NONE) {
         CompactRow(h, compactGap(s), sideMax(s),
-            left = { Crossfade(m.art, animationSpec = tween(300), label = "art") { Art(it, art, art * 0.24f) } },
+            left = { Crossfade(m.art, animationSpec = tween(300), label = "art") { Art(it, art, art * 0.27f) } },
             right = { PlayerIndicator(m, s, Modifier.size(h * 0.6f, h * 0.42f), accent) },
             baseWidth = s.widthDp.dp + s.activeWidth.dp,
         )
@@ -502,13 +502,13 @@ private fun MediaCompact(m: MediaInfo, s: IslandSettings) {
         val minimum = maxOf(artworkAndGap, s.widthDp.dp + s.activeWidth.dp)
         val requested = if (s.compactMediaMaxWidth > 0) s.compactMediaMaxWidth.dp else artworkAndGap + (6.dp + h * 2.6f) * 2
         val limit = maxOf(requested, minimum).coerceAtMost(maxWidth)
-        val side = ((limit - gap) / 2 - h * 0.3f).coerceAtLeast(1.dp)
+        val side = ((limit - gap) / 2 - h * 0.2f).coerceAtLeast(1.dp)
         val textMax = (side - maxOf(art, h * 0.6f) - 6.dp).coerceIn(0.dp, h * 2.6f)
         CompactRow(h, gap, side, shrink = false, restrictWidth = true,
             baseWidth = s.widthDp.dp + s.activeWidth.dp,
             left = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Crossfade(m.art, animationSpec = tween(300), label = "art") { Art(it, art, art * 0.24f) }
+                    Crossfade(m.art, animationSpec = tween(300), label = "art") { Art(it, art, art * 0.27f) }
                     if (textMax > 0.dp) {
                         Spacer(Modifier.width(6.dp))
                         CompactTrackText(m.title, Color.White, h, textMax, scroll)
@@ -533,7 +533,7 @@ private fun MediaCompact(m: MediaInfo, s: IslandSettings) {
 private fun CompactTrackText(text: String, color: Color, h: Dp, max: Dp, scroll: Boolean) {
     val fit = if (scroll) rememberMarqueeOverflow(text) else null
     val width = Modifier.widthIn(max = max)
-    Text(text, color = color, fontSize = (h.value * 0.39f).sp, fontWeight = FontWeight.SemiBold.island, maxLines = 1,
+    Text(text, color = color, fontSize = (h.value * 0.405f).coerceIn(13f, 16f).sp, fontWeight = FontWeight.SemiBold.island, maxLines = 1,
         overflow = if (fit == null) TextOverflow.Ellipsis else TextOverflow.Clip,
         onTextLayout = fit?.onTextLayout ?: {},
         modifier = if (fit == null) width else width.marqueeFade(fit).basicMarquee(iterations = Int.MAX_VALUE))

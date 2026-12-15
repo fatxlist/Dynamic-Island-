@@ -152,7 +152,7 @@ import com.akira.island.service.ClockScreenReader
 import java.text.SimpleDateFormat
 import java.util.Date
 
-private val Dim = Color.White.copy(alpha = 0.55f)
+private val Dim = Tints.SecondaryInk
 
 @Composable
 fun ExpandedContent(
@@ -182,10 +182,9 @@ private fun ExpandedContentBody(
         TorchCard(act.t, s)
         return
     }
-    // Сверху — полоса камеры: содержимое начинается ниже выреза, чтобы он ничего не закрывал.
-    // Само содержимое — крупнее или мельче по «Размеру содержимого»
+    // Отступы как в islandcn: 18.5 dp слева, 18 dp справа, 18.5 dp снизу, сверху ниже выреза
     Box(Modifier.width(width).heightIn(max = s.expandedMaxHeight.dp)
-        .padding(start = 22.dp, end = 22.dp, top = if (sideCamera) 16.dp else cameraInset(s), bottom = 20.dp)) {
+        .padding(start = 18.5.dp, end = 18.dp, top = if (sideCamera) 16.dp else cameraInset(s), bottom = 18.5.dp)) {
         Scaled(s.contentScale) {
             when (act) {
                 is Act.HotspotA -> HotspotDetails(act.status)
@@ -308,16 +307,17 @@ private fun MediaExpanded(m: MediaInfo, s: IslandSettings, lyrics: Lyrics?, batt
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    PlayerArt(m, s, Modifier.size(if (narrow) 44.dp else 60.dp)
+                    PlayerArt(m, s, Modifier.size(if (narrow) 44.dp else 52.dp)
                         .clickable(onClickLabel = tr("Открыть плеер", "Open player")) { Controls.openApp(context, m.pkg) })
-                    Spacer(Modifier.width(if (narrow) 8.dp else 14.dp))
+                    Spacer(Modifier.width(if (narrow) 8.dp else 12.dp))
                     Column(Modifier.weight(1f)) {
                         val titleFit = rememberMarqueeOverflow(m.title)
-                        Text(m.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold.island, maxLines = 1,
+                        Text(m.title, color = Color.White, fontSize = 17.sp, letterSpacing = (-0.045).sp,
+                            fontWeight = FontWeight.SemiBold.island, maxLines = 1,
                             onTextLayout = titleFit.onTextLayout, modifier = Modifier.marqueeFade(titleFit).basicMarquee(iterations = Int.MAX_VALUE))
                         if (m.artist.isNotBlank()) {
-                            Spacer(Modifier.height(3.dp))
-                            Text(m.artist, color = secondaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(1.dp))
+                            Text(m.artist, color = secondaryText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Spacer(Modifier.width(if (narrow) 6.dp else 10.dp))
@@ -408,8 +408,8 @@ private fun MediaSeek(m: MediaInfo, secondaryText: Color, s: IslandSettings) {
     // Время по краям полосы, как на iPhone и в ролике
     Spacer(Modifier.height(14.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(formatDuration(pos), color = secondaryText, fontSize = 11.sp, style = Digits.copy(fontWeight = FontWeight.Normal.island),
-            maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 34.dp))
+        Text(formatDuration(pos), color = secondaryText, fontSize = 13.sp, style = Digits.copy(fontWeight = FontWeight.Medium.island),
+            maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 36.dp))
         SeekBar(
             fraction = {
                 if (barClock != null) m.positionAt(barClock.value).toFloat() / m.durationMs
@@ -427,8 +427,8 @@ private fun MediaSeek(m: MediaInfo, secondaryText: Color, s: IslandSettings) {
         )
         Text(
             "−" + formatDuration(m.durationMs - pos),
-            color = secondaryText, fontSize = 11.sp, style = Digits.copy(fontWeight = FontWeight.Normal.island), textAlign = TextAlign.End,
-            maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 38.dp),
+            color = secondaryText, fontSize = 13.sp, style = Digits.copy(fontWeight = FontWeight.Medium.island), textAlign = TextAlign.End,
+            maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 42.dp),
         )
     }
 }
@@ -500,7 +500,7 @@ private fun CallExpanded(c: CallInfo) {
     val context = LocalContext.current
     val now = rememberAlignedWallNow(c.base, countDown = false)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(50.dp).clip(CircleShape).background(Color(0xFF3A3A3C)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF3A3A3C)), contentAlignment = Alignment.Center) {
             if (c.avatar != null) {
                 Image(c.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
@@ -509,11 +509,11 @@ private fun CallExpanded(c: CallInfo) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).clickable { Controls.openCall(context, c) }) {
-            Text(c.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold.island, maxLines = 1,
+            Text(c.name, color = Color.White, fontSize = 17.sp, letterSpacing = (-0.045).sp, fontWeight = FontWeight.SemiBold.island, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
-            Text(formatDuration(now - c.base), color = Tints.Green, fontSize = 15.sp, style = Digits)
+            Text(formatDuration(now - c.base), color = Tints.Green, fontSize = 15.sp, style = Digits.copy(fontWeight = FontWeight.Normal.island))
         }
-        RoundButton(Ios.call, size = 48.dp, bg = Tints.Red, iconScale = 0.46f, iconRotation = 135f) {
+        RoundButton(Ios.call, size = 44.dp, bg = Tints.Red, iconScale = 0.46f, iconRotation = 135f) {
             Controls.endCall(context, c)
         }
     }
@@ -636,7 +636,7 @@ private fun SeekBar(
                 return@drawBehind
             }
             val radius = CornerRadius(size.height / 2)
-            drawRoundRect(Color.White.copy(alpha = 0.2f), cornerRadius = radius)
+            drawRoundRect(Tints.Track, cornerRadius = radius)
             if (shown > 0f) drawRoundRect(if (enabled) color else color.copy(alpha = 0.6f),
                 size = Size(size.width * shown, size.height), cornerRadius = radius)
         })
@@ -670,24 +670,26 @@ private fun TimerExpanded(t: TimerState, s: IslandSettings) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val buttons: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RoundButton(if (t.paused) Ios.play else Ios.pause, size = 50.dp,
-                    bg = color.copy(alpha = 0.25f), fg = color, iconScale = 0.5f) {
+                RoundButton(if (t.paused) Ios.play else Ios.pause, size = 44.dp,
+                    bg = color.copy(alpha = 0.22f), fg = color, iconScale = 0.5f) {
                     if (t.paused) Controls.resumeTimer() else Controls.pauseTimer()
                 }
-                Spacer(Modifier.width(12.dp))
-                RoundButton(Ios.close, size = 50.dp, bg = Color.White.copy(alpha = 0.2f), iconScale = 0.44f) { Controls.cancelTimer() }
+                Spacer(Modifier.width(10.dp))
+                RoundButton(Ios.close, size = 44.dp, bg = Color.White.copy(alpha = 0.14f), iconScale = 0.44f) { Controls.cancelTimer() }
             }
         }
         if (maxWidth < 260.dp) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (t.paused) tr("Пауза", "Paused") else tr("Таймер", "Timer"), color = color, fontSize = 15.sp)
-            FitText(formatDuration(left + 999), color, 40.sp, 24.sp, FontWeight.Normal.island, Modifier.fillMaxWidth())
+            FitText(formatDuration(left + 999), color, 34.sp, 22.sp, FontWeight.Bold.island, Modifier.fillMaxWidth())
             buttons()
         } else Row(verticalAlignment = Alignment.CenterVertically) {
             buttons()
             Spacer(Modifier.weight(1f))
-            Text(if (t.paused) tr("Пауза", "Paused") else tr("Таймер", "Timer"), color = color, fontSize = 15.sp, modifier = Modifier.padding(top = 14.dp))
+            Text(if (t.paused) tr("Пауза", "Paused") else tr("Таймер", "Timer"), color = color, fontSize = 15.sp,
+                fontWeight = FontWeight.Medium.island, modifier = Modifier.padding(top = 10.dp))
             Spacer(Modifier.width(8.dp))
-            Text(formatDuration(left + 999), color = color, fontSize = 44.sp, style = Digits.copy(fontWeight = FontWeight.Normal.island), maxLines = 1, softWrap = false)
+            Text(formatDuration(left + 999), color = color, fontSize = 34.sp,
+                style = Digits.copy(fontWeight = FontWeight.Bold.island, letterSpacing = (-0.09).sp), maxLines = 1, softWrap = false)
         }
     }
 }
@@ -697,20 +699,20 @@ private fun StopwatchExpanded(w: StopwatchState) {
     val now = rememberNow(100, active = w.running)
     val elapsed = w.elapsed(now)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(if (w.running) Ios.pause else Ios.play, size = 50.dp,
-            bg = Tints.Orange.copy(alpha = 0.25f), fg = Tints.Orange, iconScale = 0.5f) { Controls.toggleStopwatch() }
-        Spacer(Modifier.width(12.dp))
+        RoundButton(if (w.running) Ios.pause else Ios.play, size = 44.dp,
+            bg = Tints.Orange.copy(alpha = 0.22f), fg = Tints.Orange, iconScale = 0.5f) { Controls.toggleStopwatch() }
+        Spacer(Modifier.width(10.dp))
         if (w.running) {
-            RoundButton(Ios.close, size = 50.dp, bg = Color.White.copy(alpha = 0.2f), iconScale = 0.44f) { Controls.stopStopwatch() }
+            RoundButton(Ios.close, size = 44.dp, bg = Color.White.copy(alpha = 0.14f), iconScale = 0.44f) { Controls.stopStopwatch() }
         } else {
-            RoundButton(Ios.refresh, size = 50.dp, bg = Color.White.copy(alpha = 0.2f), iconScale = 0.46f) {
+            RoundButton(Ios.refresh, size = 44.dp, bg = Color.White.copy(alpha = 0.14f), iconScale = 0.46f) {
                 Controls.startStopwatch()
                 Controls.toggleStopwatch()
             }
         }
         Spacer(Modifier.weight(1f))
-        Text(formatDuration(elapsed) + ",%d".format((elapsed % 1000) / 100), color = Tints.Orange, fontSize = 40.sp,
-            style = Digits.copy(fontWeight = FontWeight.Normal.island), maxLines = 1)
+        Text(formatDuration(elapsed) + ",%d".format((elapsed % 1000) / 100), color = Tints.Orange, fontSize = 34.sp,
+            style = Digits.copy(fontWeight = FontWeight.Bold.island, letterSpacing = (-0.09).sp), maxLines = 1)
     }
 }
 
@@ -1210,15 +1212,16 @@ private fun QuickButton(a: QuickAction, context: Context, modifier: Modifier, co
 @Composable
 private fun PlayerArt(m: MediaInfo, s: IslandSettings, modifier: Modifier = Modifier) {
     if (s.vinylArt && s.vinylStyle == VinylStyle.RECORD) {
-        BoxWithConstraints(modifier.size(60.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(modifier.size(52.dp), contentAlignment = Alignment.Center) {
             VinylRecord(m, s, minOf(maxWidth, maxHeight))
         }
         return
     }
     val rotating = s.vinylArt && m.playing && !s.reduceEffects
     val clock = rememberFxClock(rotating)
-    Box(modifier.size(60.dp), contentAlignment = Alignment.Center) {
-        Art(m.art, 60.dp, if (s.vinylArt) 30.dp else 14.4.dp,
+    BoxWithConstraints(modifier.size(52.dp), contentAlignment = Alignment.Center) {
+        val tileSize = minOf(maxWidth, maxHeight)
+        Art(m.art, tileSize, if (s.vinylArt) tileSize / 2 else 12.dp,
             Modifier.graphicsLayer { if (s.vinylArt) rotationZ = clock.value % 20_000L / 20_000f * 360f })
         if (s.vinylArt) Box(Modifier.size(8.dp).clip(CircleShape).background(Color.Black))
     }
