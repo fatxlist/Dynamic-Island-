@@ -68,6 +68,9 @@ import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
+import com.akira.island.face.FaceUnlockState
+import com.akira.island.face.FacePhase
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -159,6 +162,10 @@ class IslandService : AccessibilityService() {
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
+
+    private var compactBand = false
+    private var contentBottomPx = 0
+    private val shrinkBand = Runnable { tryCompactBand() }
 
     private var visible = true
     private var overlayContentVisible = true
@@ -271,6 +278,12 @@ class IslandService : AccessibilityService() {
         }
 
         createWindows()
+        scope.launch {
+            combine(listOf<Flow<*>>(IslandBus.expanded, IslandBus.notice, IslandBus.messageDetail, IslandBus.reply,
+                IslandBus.payReady, IslandBus.egg, IslandBus.calibrating, IslandBus.calls, IslandBus.timer,
+                IslandBus.geminiOverlay, IslandBus.contentRotation, IslandBus.widthPreviewUntil, FaceUnlockState.phase)) { }
+                .collect { refreshBand() }
+        }
         KeepAliveService.sync(this)
         IslandTile.refresh(this)
         events = SystemEvents(this).also { runCatching { it.start() } }
@@ -547,6 +560,7 @@ class IslandService : AccessibilityService() {
                                         backdropMoving = moving
                                         updateRequestedFrameRate()
                                         updateAdpfHint(moving)
+                                        if (!moving) refreshBand()
                                     }
                                 },
                             )
@@ -748,7 +762,7 @@ class IslandService : AccessibilityService() {
      * в альбомной ориентации — такая же полоса вдоль края с камерой. Возвращает true, если что-то поменялось.
      */
     private fun placeDisplayWindow(s: IslandSettings, rotation: Int): Boolean {
-        val band = dp(windowBandDp(s))
+        val band = overlayBandPx(compactBand && rotation == 0, contentBottomPx, dp(s.glowSpread.coerceAtLeast(0) + 28), dp(96), dp(windowBandDp(s)))
         val offsetDp = s.topOffsetDp - ISLAND_PAD_DP
         val offset = if (offsetDp % 1f == 0f) dp(offsetDp.toInt()) else
             kotlin.math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, offsetDp, resources.displayMetrics)).toInt()
@@ -841,7 +855,41 @@ class IslandService : AccessibilityService() {
         if (!opened) Controls.openGemini(this)
     }
 
+    private fun needsTallWindow(): Boolean = IslandBus.expanded.value || IslandBus.notice.value != null ||
+        IslandBus.messageDetail.value || IslandBus.reply.value != null || IslandBus.payReady.value != null ||
+        IslandBus.egg.value || IslandBus.calibrating.value || IslandBus.calls.value.values.any { it.incoming } ||
+        IslandBus.timer.value?.ringing == true || IslandBus.geminiOverlay.value != null ||
+        IslandBus.contentRotation.value != 0 || SystemClock.elapsedRealtime() < IslandBus.widthPreviewUntil.value ||
+        FaceUnlockState.phase.value != FacePhase.HIDDEN
+
+    private fun applyBand() {
+        if (placeDisplayWindow(SettingsRepo.current, IslandBus.contentRotation.value))
+            display?.let { runCatching { wm?.updateViewLayout(it, displayParams) } }
+    }
+
+    private fun setBand(compact: Boolean) {
+        if (compactBand == compact) return
+        compactBand = compact
+        applyBand()
+    }
+
+    private fun refreshBand() {
+        handler.removeCallbacks(shrinkBand)
+        if (needsTallWindow()) setBand(false) else handler.postDelayed(shrinkBand, 700)
+    }
+
+    private fun tryCompactBand() {
+        if (needsTallWindow()) return
+        if (backdropMoving) { handler.postDelayed(shrinkBand, 300); return }
+        contentBottomPx = ceil(maxOf(body.bottom, bubble.bottom)).toInt()
+        if (compactBand) applyBand() else setBand(true)
+    }
+
     private fun onBoundsChanged() {
+        if (compactBand && ceil(maxOf(body.bottom, bubble.bottom)).toInt() + dp(12) > displayParams.height) {
+            setBand(false)
+            refreshBand()
+        }
         scheduleBackdrop()
         scheduleTouchWindow()
     }
@@ -1209,6 +1257,7 @@ class IslandService : AccessibilityService() {
         bubbleBackdrop?.close(); bubbleBackdrop = null
         // Остров выключили в спец. возможностях — держать его процесс больше незачем
         stopService(Intent(this, KeepAliveService::class.java))
+        handler.removeCallbacks(shrinkBand)
         handler.removeCallbacks(shoot)
         handler.removeCallbacks(showAgain)
         handler.removeCallbacks(launchGeminiScreen)
@@ -1309,6 +1358,9 @@ private data class Placement(val s: IslandSettings, val landscape: Boolean, val 
 
 /** Immutable cache shared by the service callbacks and the scroll action worker. */
 private data class ImeSnapshot(val checkedAt: Long, val packages: Set<String>)
+
+internal fun overlayBandPx(compact: Boolean, contentBottomPx: Int, marginPx: Int, minPx: Int, fullPx: Int): Int =
+    if (!compact) fullPx else (contentBottomPx + marginPx).coerceIn(minPx, fullPx)
 
 internal fun touchUpdateDelayMs(
     nowMs: Long,

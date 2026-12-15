@@ -85,8 +85,8 @@ class FaceUnlockController(private val context: Context, parent: CoroutineScope)
         beginLock()
         scope.launch {
             combine(SettingsRepo.state.map { it.faceUnlockOnly && it.enabled }.distinctUntilChanged(),
-                IslandBus.screenOn, FaceUnlockState.revision, FaceUnlockState.reconnectRequest) { enabled, _, _, retry -> enabled to retry }
-                .collect { (enabled, retry) ->
+                IslandBus.screenOn, FaceUnlockState.revision, FaceUnlockState.reconnectRequest, IslandBus.keyguard) { enabled, _, _, retry, kg -> Triple(enabled, retry, kg) }
+                .collectLatest { (enabled, retry, kg) ->
                     if (retry != lastReconnect) {
                         lastReconnect = retry
                         disconnect()
@@ -98,7 +98,11 @@ class FaceUnlockController(private val context: Context, parent: CoroutineScope)
                         else -> FaceUnlockState.access()
                     }
                     if (status == FaceAvailability.CONNECTING) {
-                        if (connection == null) connect()
+                        if (!kg && connection != null) {
+                            // Unlocked: the log reader is only needed while the keyguard is up.
+                            delay(3_000)
+                            disconnect()
+                        } else if (connection == null && kg) connect()
                     } else {
                         disconnect()
                         if (status != FaceAvailability.PAUSED) wake.clear()

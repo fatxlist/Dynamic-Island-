@@ -25,6 +25,14 @@ class Wave6PerformanceTest {
     }
 
     @Test
+    fun overlayBandShrinksOnlyWhenCompact() {
+        assertEquals(1000, overlayBandPx(false, 100, 20, 50, 1000))
+        assertEquals(120, overlayBandPx(true, 100, 20, 50, 1000))
+        assertEquals(96, overlayBandPx(true, 0, 20, 96, 1000))
+        assertEquals(1000, overlayBandPx(true, 5000, 20, 96, 1000))
+    }
+
+    @Test
     fun tiltSamplingRequiresVisibleNonIdleContentAndLiquidGlass() {
         assertTrue(shouldSampleGlassTilt(visible = true, contentVisible = true, liquidGlass = true, enabled = true, reduceEffects = false, screenOn = true))
         assertFalse(shouldSampleGlassTilt(visible = true, contentVisible = false, liquidGlass = true, enabled = true, reduceEffects = false, screenOn = true))
