@@ -20,51 +20,51 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.akira.island.core.AgyAgentState
@@ -78,32 +78,8 @@ import com.akira.island.core.tr
 import com.akira.island.data.ExpandStyle
 import com.akira.island.data.IslandSettings
 import com.akira.island.service.AgyParser
-import kotlin.math.floor
-
-private data class AgyTextTier(val fontSize: TextUnit, val lineHeight: TextUnit)
-
-private val AGY_TEXT_TIERS = listOf(
-    AgyTextTier(13.5.sp, 18.sp),
-    AgyTextTier(12.sp, 15.5.sp),
-    AgyTextTier(10.5.sp, 13.5.sp),
-)
 
 private enum class AgyBlockMode { THINKING, WAITING, RESULT, LOCKED }
-
-private data class AgyBlockSnapshot(
-    val blockKey: String,
-    val mode: AgyBlockMode,
-    val text: String,
-    val tier: AgyTextTier,
-    val maxLines: Int,
-)
-
-private data class AgyBodyLayout(
-    val showFeed: Boolean,
-    val showCta: Boolean,
-    val tier: AgyTextTier,
-    val maxLines: Int,
-)
 
 internal fun agyPhaseTint(phase: AgyPhase): Color = when (phase) {
     AgyPhase.THINKING -> Tints.Lavender
@@ -227,7 +203,7 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
     val context = LocalContext.current
     val haptic = rememberHaptic()
     val locked by IslandBus.locked.collectAsState()
-    val cardHeight = (s.expandedMaxHeight.dp - cameraInset(s) - 37.dp).coerceIn(224.dp, 296.dp)
+    val maxCardHeight = (s.expandedMaxHeight.dp - cameraInset(s) - 37.dp).coerceIn(120.dp, 168.dp)
 
     val speedScale = islandSpeedScale(s)
     val elasticityScale = islandElasticityScale(s)
@@ -274,19 +250,26 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
         else -> a.response.ifBlank { a.stage.ifBlank { a.thinking.ifBlank { tr("Готово", "Done") } } }
     }
 
-    val feedEntries = if (locked) emptyList() else a.entries.takeLast(2)
+    val activeNormalized = activeText.trim()
+    val feedEntries = if (blockMode == AgyBlockMode.THINKING) {
+        a.entries
+            .filterNot { it.text.trim().equals(activeNormalized, ignoreCase = true) }
+            .takeLast(1)
+    } else {
+        emptyList()
+    }
     val activeBlockKey = if (locked) "locked" else a.activeId
+    val showCta = !locked && (a.truncated || a.phase == AgyPhase.WAITING_APPROVAL)
 
     Column(
         Modifier
             .fillMaxWidth()
-            .height(cardHeight)
+            .heightIn(max = maxCardHeight)
             .clickable(remember { MutableInteractionSource() }, indication = null) {
                 haptic()
                 openAgyConversation(context, a)
             },
     ) {
-        // Шапка
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -300,6 +283,7 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
                         text = titleText,
                         color = Color.White,
                         fontSize = 15.sp,
+                        lineHeight = 19.sp,
                         fontWeight = FontWeight.SemiBold.island,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -311,6 +295,7 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
                             text = "+${a.otherCount}",
                             color = Color.White.copy(alpha = 0.86f),
                             fontSize = 11.sp,
+                            lineHeight = 14.sp,
                             style = Digits,
                             maxLines = 1,
                             softWrap = false,
@@ -331,7 +316,8 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
                         phase = a.phase,
                         tint = phaseTint,
                         s = s,
-                        fadeSpec = swapSpec(settle = true),
+                        instant = instant,
+                        reduced = reduced,
                         sizeSpec = swapSpec(),
                         bgSpec = swapSpec(),
                     )
@@ -341,6 +327,7 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
                         text = "Worked for ${formatAgyDuration(elapsedMs)}",
                         color = Color.White.copy(alpha = 0.56f),
                         fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         style = Digits.copy(fontWeight = FontWeight.Medium.island),
                         maxLines = 1,
                         softWrap = false,
@@ -351,164 +338,131 @@ fun AgyExpanded(a: AgyAgentState, s: IslandSettings) {
 
         Spacer(Modifier.height(8.dp))
 
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val density = LocalDensity.current
-            val measurer = rememberTextMeasurer()
-            val baseStyle = LocalTextStyle.current.let {
-                it.copy(
-                    fontFamily = it.fontFamily ?: IslandType.family,
-                    fontWeight = (it.fontWeight ?: FontWeight.Normal).island,
-                )
+        if (feedEntries.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                feedEntries.forEach { entry -> AgyFeedRow(entry) }
             }
-            val layout = remember(
-                activeText,
-                a.truncated,
-                locked,
-                feedEntries.size,
-                blockMode,
-                constraints.maxWidth,
-                constraints.maxHeight,
-                baseStyle,
-                density,
+        }
+
+        val isCapsule = blockMode == AgyBlockMode.THINKING || blockMode == AgyBlockMode.WAITING
+        val targetBg = when (blockMode) {
+            AgyBlockMode.THINKING -> Color.White.copy(alpha = 0.06f)
+            AgyBlockMode.WAITING -> Tints.Orange.copy(alpha = 0.10f)
+            AgyBlockMode.RESULT, AgyBlockMode.LOCKED -> Color.Transparent
+        }
+        val targetInk = when (blockMode) {
+            AgyBlockMode.THINKING -> Color.White.copy(alpha = 0.68f)
+            AgyBlockMode.WAITING -> Color.White.copy(alpha = 0.90f)
+            AgyBlockMode.RESULT -> Color.White.copy(alpha = 0.94f)
+            AgyBlockMode.LOCKED -> Color.White.copy(alpha = 0.72f)
+        }
+        val bgColor by animateColorAsState(targetBg, swapSpec(), label = "agyCapsuleBg")
+        val inkColor by animateColorAsState(targetInk, swapSpec(), label = "agyCapsuleInk")
+        val hPad by animateDpAsState(if (isCapsule) 10.dp else 0.dp, swapSpec(), label = "agyPadH")
+        val vPad by animateDpAsState(if (isCapsule) 8.dp else 0.dp, swapSpec(), label = "agyPadV")
+
+        val bodyFontSize = when {
+            blockMode == AgyBlockMode.THINKING -> 12.5.sp
+            activeText.length > 220 -> 13.sp
+            else -> 13.5.sp
+        }
+        val bodyLineHeight = when {
+            blockMode == AgyBlockMode.THINKING -> 16.5.sp
+            activeText.length > 220 -> 17.5.sp
+            else -> 18.sp
+        }
+
+        val scrollState = rememberScrollState()
+        LaunchedEffect(activeBlockKey, blockMode) {
+            scrollState.scrollTo(0)
+        }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(14.dp))
+                .background(bgColor)
+                .padding(horizontal = hPad, vertical = vPad),
+        ) {
+            AnimatedVisibility(
+                visible = blockMode == AgyBlockMode.THINKING,
+                enter = if (instant) fadeIn(snap()) else fadeIn(swapSpec(settle = true)) + expandVertically(swapSpec()),
+                exit = if (instant) fadeOut(snap()) else fadeOut(swapSpec(settle = true)) + shrinkVertically(swapSpec()),
+                label = "agyThinkingPulse",
             ) {
-                computeAgyBodyLayout(
-                    text = activeText,
-                    truncatedFromSender = a.truncated && !locked,
-                    locked = locked,
-                    feedCount = feedEntries.size,
-                    blockMode = blockMode,
-                    maxWidthPx = constraints.maxWidth,
-                    availableHeightPx = constraints.maxHeight,
-                    measurer = measurer,
-                    baseStyle = baseStyle,
-                    density = density,
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AgyPulseDot(Tints.Lavender, 4.dp, !reduced)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (a.phase == AgyPhase.COMPACTING) tr("Сжатие", "Compacting")
+                        else if (a.phase == AgyPhase.TOOLS) tr("Этап", "Step")
+                        else tr("Размышления", "Thinking"),
+                        color = Color.White.copy(alpha = 0.50f),
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Medium.island,
+                        maxLines = 1,
+                    )
+                }
             }
 
-            Column(Modifier.fillMaxSize()) {
-                AnimatedVisibility(
-                    visible = layout.showFeed && feedEntries.isNotEmpty(),
-                    enter = if (instant) fadeIn(snap()) else fadeIn(swapSpec(settle = true)) + expandVertically(swapSpec()),
-                    exit = if (instant) fadeOut(snap()) else fadeOut(swapSpec(settle = true)) + shrinkVertically(swapSpec()),
-                    label = "agyFeed",
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        feedEntries.forEach { entry -> AgyFeedRow(entry) }
+            val showFade = scrollState.canScrollForward && !reduced
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .graphicsLayer {
+                        compositingStrategy = if (showFade) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                     }
-                }
-
-                val snapshot = AgyBlockSnapshot(
-                    blockKey = activeBlockKey,
-                    mode = blockMode,
+                    .drawWithContent {
+                        drawContent()
+                        if (showFade && size.height > 1f) {
+                            val fadePx = 16.dp.toPx().coerceAtMost(size.height * 0.45f)
+                            val topY = (size.height - fadePx).coerceAtLeast(0f)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.White, Color.Transparent),
+                                    startY = topY,
+                                    endY = size.height,
+                                ),
+                                topLeft = Offset(0f, topY),
+                                size = Size(size.width, fadePx),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    },
+            ) {
+                Text(
                     text = activeText,
-                    tier = layout.tier,
-                    maxLines = layout.maxLines,
+                    color = inkColor,
+                    fontSize = bodyFontSize,
+                    lineHeight = bodyLineHeight,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState, enabled = scrollState.maxValue > 0),
                 )
+            }
+        }
 
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    AnimatedContent(
-                        targetState = activeBlockKey,
-                        transitionSpec = {
-                            (fadeIn(swapSpec(settle = true)) togetherWith fadeOut(swapSpec(settle = true)))
-                                .using(SizeTransform(clip = true) { _, _ -> swapSpec() })
-                        },
-                        label = "agyActiveId",
-                    ) { keyForBlock ->
-                        val blockSnap = rememberSnapshot(keyForBlock, activeBlockKey, snapshot)
-                        val isCapsule = blockSnap.mode == AgyBlockMode.THINKING || blockSnap.mode == AgyBlockMode.WAITING
-                        val targetBg = when (blockSnap.mode) {
-                            AgyBlockMode.THINKING -> Color.White.copy(alpha = 0.06f)
-                            AgyBlockMode.WAITING -> Tints.Orange.copy(alpha = 0.10f)
-                            AgyBlockMode.RESULT, AgyBlockMode.LOCKED -> Color.Transparent
-                        }
-                        val targetInk = when (blockSnap.mode) {
-                            AgyBlockMode.THINKING -> Color.White.copy(alpha = 0.68f)
-                            AgyBlockMode.WAITING -> Color.White.copy(alpha = 0.90f)
-                            AgyBlockMode.RESULT -> Color.White.copy(alpha = 0.94f)
-                            AgyBlockMode.LOCKED -> Color.White.copy(alpha = 0.72f)
-                        }
-                        val bgColor by animateColorAsState(targetBg, swapSpec(), label = "agyCapsuleBg")
-                        val inkColor by animateColorAsState(targetInk, swapSpec(), label = "agyCapsuleInk")
-                        val hPad by animateDpAsState(if (isCapsule) 10.dp else 0.dp, swapSpec(), label = "agyPadH")
-                        val vPad by animateDpAsState(if (isCapsule) 8.dp else 0.dp, swapSpec(), label = "agyPadV")
-
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(bgColor)
-                                .padding(horizontal = hPad, vertical = vPad),
-                        ) {
-                            AnimatedVisibility(
-                                visible = blockSnap.mode == AgyBlockMode.THINKING,
-                                enter = if (instant) fadeIn(snap()) else fadeIn(swapSpec(settle = true)) + expandVertically(swapSpec()),
-                                exit = if (instant) fadeOut(snap()) else fadeOut(swapSpec(settle = true)) + shrinkVertically(swapSpec()),
-                                label = "agyThinkingPulse",
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().height(16.dp).padding(bottom = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    AgyPulseDot(Tints.Lavender, 4.5.dp, !reduced)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (a.phase == AgyPhase.COMPACTING) tr("Сжатие", "Compacting")
-                                        else if (a.phase == AgyPhase.TOOLS) tr("Этап", "Step")
-                                        else tr("Размышления", "Thinking"),
-                                        color = Color.White.copy(alpha = 0.50f),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Medium.island,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-
-                            AnimatedContent(
-                                targetState = blockSnap.mode,
-                                transitionSpec = {
-                                    (fadeIn(swapSpec(settle = true)) togetherWith fadeOut(swapSpec(settle = true)))
-                                        .using(SizeTransform(clip = true) { _, _ -> swapSpec() })
-                                },
-                                label = "agyModeMorph",
-                            ) { modeForText ->
-                                val textSnap = rememberSnapshot(modeForText, blockSnap.mode, blockSnap)
-                                Text(
-                                    text = textSnap.text,
-                                    color = inkColor,
-                                    fontSize = textSnap.tier.fontSize,
-                                    lineHeight = textSnap.tier.lineHeight,
-                                    maxLines = textSnap.maxLines,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = layout.showCta,
-                    enter = if (instant) fadeIn(snap()) else fadeIn(swapSpec(settle = true)) + expandVertically(swapSpec()),
-                    exit = if (instant) fadeOut(snap()) else fadeOut(swapSpec(settle = true)) + shrinkVertically(swapSpec()),
-                    label = "agyOverflowCta",
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Spacer(Modifier.height(8.dp))
-                        PillButton(
-                            icon = Icons.Rounded.OpenInNew,
-                            text = tr("Перейти в Antigravity", "Open Antigravity"),
-                            modifier = Modifier.fillMaxWidth().height(38.dp),
-                            bg = Color.White.copy(alpha = 0.14f),
-                            fg = Color.White,
-                            compact = true,
-                        ) {
-                            openAgyConversation(context, a)
-                        }
-                    }
-                }
+        if (showCta) {
+            Spacer(Modifier.height(8.dp))
+            PillButton(
+                icon = Icons.Rounded.OpenInNew,
+                text = if (a.phase == AgyPhase.WAITING_APPROVAL) {
+                    tr("Подтвердить в Antigravity", "Approve in Antigravity")
+                } else {
+                    tr("Перейти в Antigravity", "Open Antigravity")
+                },
+                modifier = Modifier.fillMaxWidth().height(38.dp),
+                bg = if (a.phase == AgyPhase.WAITING_APPROVAL) Tints.Orange.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f),
+                fg = if (a.phase == AgyPhase.WAITING_APPROVAL) Tints.Orange else Color.White,
+                compact = true,
+            ) {
+                openAgyConversation(context, a)
             }
         }
     }
@@ -519,7 +473,8 @@ private fun AgyPhaseBadge(
     phase: AgyPhase,
     tint: Color,
     s: IslandSettings,
-    fadeSpec: FiniteAnimationSpec<Float>,
+    instant: Boolean,
+    reduced: Boolean,
     sizeSpec: FiniteAnimationSpec<IntSize>,
     bgSpec: FiniteAnimationSpec<Color>,
 ) {
@@ -544,8 +499,12 @@ private fun AgyPhaseBadge(
         AnimatedContent(
             targetState = phase,
             transitionSpec = {
-                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec))
-                    .using(SizeTransform(clip = true) { _, _ -> sizeSpec })
+                if (instant || reduced) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else {
+                    (fadeIn(tween(110, delayMillis = 60)) togetherWith fadeOut(tween(60)))
+                        .using(SizeTransform(clip = true) { _, _ -> sizeSpec })
+                }
             },
             label = "agyBadgeText",
         ) { targetPhase ->
@@ -553,6 +512,7 @@ private fun AgyPhaseBadge(
                 text = agyPhaseLabel(targetPhase),
                 color = tint,
                 fontSize = 11.sp,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.Medium.island,
                 maxLines = 1,
                 softWrap = false,
@@ -569,131 +529,41 @@ private fun AgyFeedRow(entry: AgyFeedEntry) {
         "response" -> Color.White.copy(alpha = 0.55f)
         else -> Color.White.copy(alpha = 0.40f)
     }
+    val line = remember(entry) {
+        buildAnnotatedString {
+            if (entry.label.isNotBlank() && entry.text.isNotBlank()) {
+                withStyle(
+                    SpanStyle(
+                        color = Color.White.copy(alpha = 0.44f),
+                        fontWeight = FontWeight.Medium.island,
+                    ),
+                ) {
+                    append(entry.label)
+                }
+                append("  ")
+                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.60f))) {
+                    append(entry.text)
+                }
+            } else {
+                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.54f))) {
+                    append(entry.text.ifBlank { entry.label })
+                }
+            }
+        }
+    }
     Row(
-        Modifier.fillMaxWidth().height(17.dp),
+        Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(4.dp).clip(CircleShape).background(dotColor))
         Spacer(Modifier.width(7.dp))
-        if (entry.label.isNotBlank() && entry.text.isNotBlank()) {
-            Text(
-                text = entry.label,
-                color = Color.White.copy(alpha = 0.42f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium.island,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = entry.text,
-                color = Color.White.copy(alpha = 0.58f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            Text(
-                text = entry.text.ifBlank { entry.label },
-                color = Color.White.copy(alpha = 0.52f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun <K, V> rememberSnapshot(slotKey: K, currentKey: K, value: V): V {
-    val holder = remember(slotKey) { arrayOf<Any?>(value) }
-    if (slotKey == currentKey) {
-        SideEffect { holder[0] = value }
-        return value
-    }
-    @Suppress("UNCHECKED_CAST")
-    return holder[0] as V
-}
-
-private fun computeAgyBodyLayout(
-    text: String,
-    truncatedFromSender: Boolean,
-    locked: Boolean,
-    feedCount: Int,
-    blockMode: AgyBlockMode,
-    maxWidthPx: Int,
-    availableHeightPx: Int,
-    measurer: TextMeasurer,
-    baseStyle: TextStyle,
-    density: Density,
-): AgyBodyLayout {
-    val hasCapsule = blockMode == AgyBlockMode.THINKING || blockMode == AgyBlockMode.WAITING
-    val hPadPx = if (hasCapsule) with(density) { 20.dp.roundToPx() } else 0
-    val vPadPx = if (hasCapsule) with(density) { 16.dp.roundToPx() } else 0
-    val pulseHeaderPx = if (blockMode == AgyBlockMode.THINKING) with(density) { 16.dp.roundToPx() } else 0
-    val chromePx = vPadPx + pulseHeaderPx
-    val textWidthPx = (maxWidthPx - hPadPx).coerceAtLeast(1)
-
-    val feedHeightPx = if (feedCount > 0) {
-        with(density) { (feedCount * 17f + (feedCount - 1) * 3f + 6f).dp.roundToPx() }
-    } else 0
-    val ctaHeightPx = with(density) { 46.dp.roundToPx() }
-
-    fun measure(tier: AgyTextTier) = measurer.measure(
-        text = AnnotatedString(text),
-        style = baseStyle.copy(fontSize = tier.fontSize, lineHeight = tier.lineHeight),
-        constraints = Constraints(maxWidth = textWidthPx),
-    )
-
-    val showFeed = if (feedCount <= 0 || locked || truncatedFromSender) {
-        false
-    } else {
-        val feedBudget = (availableHeightPx - feedHeightPx - chromePx).coerceAtLeast(1)
-        measure(AGY_TEXT_TIERS[1]).size.height <= feedBudget
-    }
-
-    val usedFeedPx = if (showFeed) feedHeightPx else 0
-    val fullBudgetPx = (availableHeightPx - usedFeedPx - chromePx).coerceAtLeast(1)
-
-    val fittingTier = AGY_TEXT_TIERS.firstOrNull { tier ->
-        measure(tier).size.height <= fullBudgetPx
-    }
-
-    val showCta = !locked && (fittingTier == null || truncatedFromSender)
-    if (!showCta) {
-        return AgyBodyLayout(
-            showFeed = showFeed,
-            showCta = false,
-            tier = fittingTier ?: AGY_TEXT_TIERS.first(),
-            maxLines = Int.MAX_VALUE,
+        Text(
+            text = line,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
-
-    val reducedBudgetPx = (availableHeightPx - ctaHeightPx - usedFeedPx - chromePx).coerceAtLeast(1)
-    val reducedTier = AGY_TEXT_TIERS.firstOrNull { tier ->
-        measure(tier).size.height <= reducedBudgetPx
-    } ?: AGY_TEXT_TIERS.last()
-
-    val layoutResult = measure(reducedTier)
-    var fittingLines = 0
-    for (i in 0 until layoutResult.lineCount) {
-        if (layoutResult.getLineBottom(i) <= reducedBudgetPx + 0.5f) {
-            fittingLines = i + 1
-        } else {
-            break
-        }
-    }
-    if (fittingLines == 0) {
-        val fallbackLines = with(density) { floor(reducedBudgetPx / reducedTier.lineHeight.toPx()).toInt() }
-        fittingLines = fallbackLines.coerceAtLeast(1)
-    }
-
-    return AgyBodyLayout(
-        showFeed = showFeed,
-        showCta = true,
-        tier = reducedTier,
-        maxLines = fittingLines.coerceAtLeast(1),
-    )
 }

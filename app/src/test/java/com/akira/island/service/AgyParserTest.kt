@@ -237,4 +237,73 @@ class AgyParserTest {
             assertNull(flow.value)
         }
     }
+
+    @Test
+    fun recoversBlankStructuredResponseFromFallbackEntriesOrSameTurn() {
+        val fromFallback = parseAgyStructured(
+            key = "k1",
+            pkg = AgyParser.PKG_AGY,
+            channelId = AgyParser.CHANNEL_FINISHED,
+            raw = AgyRawExtras(version = 1, convId = "c1", phase = "DONE", startedAt = 10_000L, seq = 3L, response = ""),
+            fallbackTitle = "Title",
+            fallbackText = "Fallback reply text",
+            whenMs = 0L,
+            postTime = 12_000L,
+            open = null,
+            icon = null,
+        )
+        assertEquals("Fallback reply text", fromFallback.response)
+
+        val fromEntry = parseAgyStructured(
+            key = "k1",
+            pkg = AgyParser.PKG_AGY,
+            channelId = AgyParser.CHANNEL_WORKING,
+            raw = AgyRawExtras(
+                version = 1,
+                convId = "c1",
+                phase = "RESPONSE",
+                startedAt = 10_000L,
+                seq = 2L,
+                response = "",
+                entriesJson = """[{"id":"1","kind":"tool","label":"Read","text":"A.kt"},{"id":"2","kind":"response","label":"Reply","text":"Entry reply"}]""",
+            ),
+            fallbackTitle = "Title",
+            fallbackText = "",
+            whenMs = 0L,
+            postTime = 11_000L,
+            open = null,
+            icon = null,
+        )
+        assertEquals("Entry reply", fromEntry.response)
+
+        val sameTurnDone = parseAgyStructured(
+            key = "k1",
+            pkg = AgyParser.PKG_AGY,
+            channelId = AgyParser.CHANNEL_FINISHED,
+            raw = AgyRawExtras(version = 1, convId = "c1", phase = "DONE", startedAt = 10_000L, seq = 4L, response = ""),
+            fallbackTitle = "Title",
+            fallbackText = "",
+            whenMs = 0L,
+            postTime = 13_000L,
+            open = null,
+            icon = null,
+            existing = fromEntry,
+        )
+        assertEquals("Entry reply", sameTurnDone.response)
+
+        val newTurnDone = parseAgyStructured(
+            key = "k1",
+            pkg = AgyParser.PKG_AGY,
+            channelId = AgyParser.CHANNEL_FINISHED,
+            raw = AgyRawExtras(version = 1, convId = "c1", phase = "DONE", startedAt = 20_000L, seq = 1L, response = ""),
+            fallbackTitle = "Title",
+            fallbackText = "",
+            whenMs = 0L,
+            postTime = 21_000L,
+            open = null,
+            icon = null,
+            existing = fromEntry,
+        )
+        assertEquals("", newTurnDone.response)
+    }
 }

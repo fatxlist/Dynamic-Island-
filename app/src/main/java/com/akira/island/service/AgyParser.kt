@@ -127,12 +127,30 @@ internal fun parseAgyStructured(
         ?: fallbackTitle.trim().takeIf { it.isNotEmpty() }
         ?: "Antigravity"
     val activeId = raw.activeId?.trim()?.takeIf { it.isNotEmpty() } ?: "$convId:$startedAt"
+    val entries = parseAgyEntriesJson(raw.entriesJson)
     val stage = raw.stage?.trim().orEmpty().ifEmpty {
         if (raw.version < 1 && phase != AgyPhase.DONE) fallbackText.trim() else ""
     }
     val thinking = raw.thinking?.trim().orEmpty().take(AGY_MAX_THINKING_CHARS)
-    val response = raw.response?.trim().orEmpty().ifEmpty {
-        if (raw.version < 1) fallbackText.trim() else ""
+    val rawResponse = raw.response?.trim().orEmpty()
+    val response = when {
+        rawResponse.isNotEmpty() -> rawResponse
+        raw.version < 1 || phase == AgyPhase.DONE || phase == AgyPhase.RESPONSE || phase == AgyPhase.WAITING_APPROVAL -> {
+            fallbackText.trim().ifEmpty {
+                if (phase == AgyPhase.DONE || phase == AgyPhase.RESPONSE) {
+                    entries.lastOrNull { it.kind.equals("response", ignoreCase = true) && it.text.isNotBlank() }?.text.orEmpty()
+                } else {
+                    ""
+                }
+            }.ifEmpty {
+                if (phase == AgyPhase.DONE) {
+                    existing?.takeIf { it.convId == convId && it.startedAt == startedAt }?.response.orEmpty()
+                } else {
+                    ""
+                }
+            }
+        }
+        else -> ""
     }.take(AGY_MAX_RESPONSE_CHARS)
 
     return AgyAgentState(
@@ -149,7 +167,7 @@ internal fun parseAgyStructured(
         response = response,
         truncated = raw.truncated,
         otherCount = raw.otherCount.coerceAtLeast(0),
-        entries = parseAgyEntriesJson(raw.entriesJson),
+        entries = entries,
         postTime = postTime,
         open = open,
         icon = icon,
