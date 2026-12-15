@@ -202,6 +202,7 @@ private fun ExpandedContentBody(
                 is Act.GeminiLiveA -> GeminiLiveExpanded(act.g, s)
                 is Act.GeminiTaskA -> GeminiTaskExpanded(act.t, s)
                 is Act.PairlyA -> PairlyExpanded(act.p, s)
+                is Act.AgyAgentA -> AgyExpanded(act.a, s)
                 // Зарядка раскрывается как пустой остров: часы, заряд и кнопки — зарядка не закрывает их собой
                 else -> IdleExpanded(s, battery)
             }

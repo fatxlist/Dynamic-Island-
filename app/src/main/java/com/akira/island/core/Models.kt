@@ -468,3 +468,35 @@ data class PairlyInfo(
     val dismissAction: PendingIntent?,
     val icon: ImageBitmap?,
 )
+
+enum class AgyPhase { THINKING, TOOLS, RESPONSE, WAITING_APPROVAL, COMPACTING, DONE }
+
+@Immutable
+data class AgyFeedEntry(
+    val id: String,
+    val kind: String,
+    val label: String,
+    val text: String,
+)
+
+@Immutable
+data class AgyAgentState(
+    val key: String,
+    val pkg: String,
+    val convId: String,
+    val title: String,
+    val phase: AgyPhase,
+    val stage: String,
+    val startedAt: Long,
+    val seq: Long,
+    val activeId: String,
+    val thinking: String,
+    val response: String,
+    val truncated: Boolean,
+    val otherCount: Int,
+    val entries: List<AgyFeedEntry>,
+    val postTime: Long,
+    val open: PendingIntent?,
+    val icon: ImageBitmap?,
+    val finishedAt: Long? = null,
+)

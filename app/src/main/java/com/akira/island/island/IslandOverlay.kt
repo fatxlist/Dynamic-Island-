@@ -75,6 +75,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.DisposableEffect
@@ -144,6 +145,7 @@ import com.akira.island.data.IslandSettings
 import com.akira.island.data.SettingsRepo
 import com.akira.island.data.shouldTimeOutIdle
 import com.akira.island.data.shouldUpdateDeadlines
+import com.akira.island.core.AgyPhase
 import com.akira.island.core.GeminiLiveStatus
 import com.akira.island.core.GeminiPhase
 import com.akira.island.data.GeminiPowerMode
@@ -332,6 +334,7 @@ fun IslandOverlay(
     val geminiLive by IslandBus.geminiLive.collectAsState()
     val geminiTask by IslandBus.geminiTask.collectAsState()
     val pairly by IslandBus.pairly.collectAsState()
+    val agyAgent by IslandBus.agyAgent.collectAsState()
     val pulse by IslandBus.chargingPulse.collectAsState()
     val charging = chargingActivity(
         battery, sticky = s.cardCharging && !s.chargingBrief, expanded = expanded,
@@ -344,7 +347,7 @@ fun IslandOverlay(
         call, callHidden, notice, s, foreground, timer, payReady, torch,
         liveActive, stopwatch, chronoActive, media, progress, hotspot,
         charging, inbox, nextAlarm, alarmNow, focus, pinned,
-        geminiOverlay, geminiLive, geminiTask, pairly,
+        geminiOverlay, geminiLive, geminiTask, pairly, agyAgent,
     ) {
         buildList {
             // Входящий звонок важнее всего, как на iPhone
@@ -370,6 +373,7 @@ fun IslandOverlay(
             }
             if (s.cardGemini && geminiLive != null) persistent += Act.GeminiLiveA(geminiLive!!)
             if (s.cardGemini && s.geminiTasks && geminiTask != null) persistent += Act.GeminiTaskA(geminiTask!!)
+            if (s.cardAgy && agyAgent != null && foreground != agyAgent!!.pkg) persistent += Act.AgyAgentA(agyAgent!!)
             if (torch.on && s.cardTorch) persistent += Act.TorchA(torch)
             if (t != null && !t.ringing) persistent += Act.TimerA(t)
             if (s.cardLive) liveActive.maxByOrNull { it.postTime }?.let { persistent += Act.LiveA(it) }
@@ -1243,6 +1247,10 @@ internal fun IslandBody(
                                 collapseHaptic()
                                 Controls.hideIncomingCall()
                             }
+                            !isExpanded && vertical && dy < -threshold && act is Act.AgyAgentA -> {
+                                collapseHaptic()
+                                com.akira.island.service.AgyParser.dismiss()
+                            }
                             !isExpanded && !vertical && abs(dx) > side && settings.swipeActivities -> {
                                 val activities = currentActivities()
                                 if (activities.size > 1) {
@@ -1544,7 +1552,13 @@ private fun perform(context: Context, action: TapAction, act: Act) {
     val hasMedia = IslandBus.media.value != null
     when (action) {
         TapAction.EXPAND -> Controls.expand(act.expansionTarget)
-        TapAction.OPEN_APP -> act.pkg?.let { Controls.openApp(context, it) } ?: Controls.expand(act.expansionTarget)
+        TapAction.OPEN_APP -> if (act is Act.AgyAgentA) {
+            if (!Controls.send(context, act.a.open)) Controls.openApp(context, act.a.pkg)
+            Controls.collapse()
+            if (act.a.phase == AgyPhase.DONE) com.akira.island.service.AgyParser.onAppOpened(act.a.pkg)
+        } else {
+            act.pkg?.let { Controls.openApp(context, it) } ?: Controls.expand(act.expansionTarget)
+        }
         TapAction.PLAY_PAUSE -> if (hasMedia) Controls.playPause() else Controls.expand(act.expansionTarget)
         TapAction.NEXT_TRACK -> if (hasMedia) Controls.next() else Controls.expand(act.expansionTarget)
         TapAction.SCREENSHOT -> Controls.screenshot()
@@ -1569,6 +1583,7 @@ private fun Act.surfaceAccent(): Color? = when (this) {
     is Act.GeminiLiveA -> GeminiBlue
     is Act.GeminiTaskA -> GeminiCyan
     is Act.PairlyA -> p.accent
+    is Act.AgyAgentA -> agyPhaseTint(a.phase)
     else -> null
 }
 
@@ -1704,6 +1719,15 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold.island,
                 )
+            }
+            is Act.AgyAgentA -> when (act.a.phase) {
+                AgyPhase.THINKING, AgyPhase.COMPACTING -> {
+                    ProgressRing(null, agyPhaseTint(act.a.phase), Modifier.size(inner), stroke = 2.4.dp, animate = !s.reduceEffects)
+                    AgyGlyph(act.a.icon, inner * 0.54f, agyPhaseTint(act.a.phase))
+                }
+                AgyPhase.WAITING_APPROVAL -> AgyGlyph(act.a.icon, inner * 0.72f, Tints.Orange)
+                AgyPhase.DONE -> Icon(Icons.Rounded.Check, tr("Готово", "Done"), tint = Tints.Green, modifier = Modifier.size(inner * 0.72f))
+                AgyPhase.TOOLS, AgyPhase.RESPONSE -> AgyGlyph(act.a.icon, inner * 0.74f, agyPhaseTint(act.a.phase))
             }
             else -> Unit
         }

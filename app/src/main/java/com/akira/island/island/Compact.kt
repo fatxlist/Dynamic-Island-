@@ -380,6 +380,7 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
         is Act.GeminiTaskA -> GeminiTaskCompact(act.t, s)
 
         is Act.PairlyA -> PairlyCompact(act.p, s)
+        is Act.AgyAgentA -> AgyCompact(act.a, s)
 
     }
 }

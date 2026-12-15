@@ -67,6 +67,7 @@ object IslandBus {
     val geminiOverlay = MutableStateFlow<GeminiOverlayState?>(null)
     val geminiTask = MutableStateFlow<GeminiTaskState?>(null)
     val pairly = MutableStateFlow<PairlyInfo?>(null)
+    val agyAgent = MutableStateFlow<AgyAgentState?>(null)
     /** Обе оси наклона от -1 до 1, в координатах острова. */
     val glassTilt = MutableStateFlow(GlassTilt.Zero)
     /** До какого момента (elapsedRealtime) показывать пример активности — пока двигают ползунок ширины */

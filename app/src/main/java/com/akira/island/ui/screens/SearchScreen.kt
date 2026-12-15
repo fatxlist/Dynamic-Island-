@@ -106,5 +106,6 @@ private fun searchCatalog(): List<SearchItem> {
         SearchItem(tr("Диагностика оплаты", "Payment diagnostics"), features, Screen.PAYDIAG, "NFC оплата перевод Т-Банк Belkart payment transfer"),
         SearchItem("Gemini", features, Screen.GEMINI, "gemini ai ии ассистент live кнопка питания экран shizuku deep research таймер audio"),
         SearchItem(tr("Pairly — расписание пар", "Pairly — class schedule"), features, Screen.CARDS, "pairly пары расписание пгути уроки schedule class"),
+        SearchItem("Antigravity (Agy)", features, Screen.CARDS, "antigravity agy agent ai thinking response ии агент"),
     )
 }

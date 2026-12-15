@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.OfflineBolt
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -147,9 +148,12 @@ fun CardsScreen(onBack: () -> Unit, onInstruction: () -> Unit) {
             GroupToggle(Pos.First, Icons.Rounded.AutoAwesome, "Gemini",
                 tr("Реакция на оверлей, Live-сессии, задачи и озвучка", "Overlay reaction, Live sessions, tasks & audio overview"),
                 s.cardGemini, color = Tile.Blue) { set { copy(cardGemini = it) } }
-            GroupToggle(Pos.Last, Icons.Rounded.Schedule, tr("Pairly — расписание пар", "Pairly — class schedule"),
+            GroupToggle(Pos.Middle, Icons.Rounded.Schedule, tr("Pairly — расписание пар", "Pairly — class schedule"),
                 tr("Текущая пара, обратный отсчёт, замены и быстрые действия", "Current class, countdown, schedule changes and quick actions"),
                 s.cardPairly, color = Tile.Indigo) { set { copy(cardPairly = it) } }
+            GroupToggle(Pos.Last, Icons.Rounded.RocketLaunch, "Antigravity (Agy)",
+                tr("Фоновые ходы агента, этапы, размышления и ответ", "Background agent turns, stages, thinking and response"),
+                s.cardAgy, color = Tile.Purple) { set { copy(cardAgy = it) } }
         }
 
         SectionHeader(strings.getString(R.string.cards_surprises))

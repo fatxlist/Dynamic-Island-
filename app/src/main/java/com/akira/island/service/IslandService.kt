@@ -1152,6 +1152,7 @@ class IslandService : AccessibilityService() {
     private fun updateForeground(pkg: String, cls: String) {
         // Открыли банк или кошелёк из другого приложения — подсказка оплаты; ушли из него — подсказка уходит
         PayMonitor.onForeground(pkg)
+        AgyParser.onForeground(pkg)
         if (IslandBus.foregroundPackage.value != pkg && pkg != packageName) PayMonitor.onAppOpened(this, pkg)
         // Открыт навигатор — читаем с его экрана расстояние и манёвр, ушли из него — перестаём
         navReader?.onForeground(pkg)

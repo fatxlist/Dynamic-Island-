@@ -70,6 +70,8 @@
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.google.android.googlequicksearchbox" />
         <package android:name="com.fatalist.schedulessa16" />
+        <package android:name="com.agy" />
+        <package android:name="com.agy.dev" />
         <intent>
             <action android:name="android.intent.action.VOICE_COMMAND" />
         </intent>

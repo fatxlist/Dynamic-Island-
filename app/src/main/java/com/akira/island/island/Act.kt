@@ -1,6 +1,7 @@
 package com.akira.island.island
 
 import androidx.compose.runtime.Immutable
+import com.akira.island.core.AgyAgentState
 import com.akira.island.core.AlarmInfo
 import com.akira.island.core.InboxItem
 import com.akira.island.core.BatteryInfo
@@ -87,5 +88,9 @@ sealed class Act(val id: String, val transient: Boolean = false) {
     @Immutable
     data class PairlyA(val p: PairlyInfo) : Act("pairly") {
         override val pkg: String get() = p.pkg
+    }
+    @Immutable
+    data class AgyAgentA(val a: AgyAgentState) : Act("agy-agent") {
+        override val pkg: String get() = a.pkg
     }
 }

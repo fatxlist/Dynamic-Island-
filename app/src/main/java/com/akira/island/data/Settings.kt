@@ -292,6 +292,8 @@ data class IslandSettings(
     val geminiShizuku: Boolean = false,
     /** Интеграция с Pairly (расписание пар) */
     val cardPairly: Boolean = true,
+    /** Интеграция с Antigravity (Agy) */
+    val cardAgy: Boolean = true,
     /** Будильник: за 12 часов до него — время подъёма и сколько осталось спать */
     val cardAlarm: Boolean = true,
     /** Кнопки острова для таймера «Часов» нажимают кнопки самих «Часов» (без уведомлений — открывая их на миг) */
