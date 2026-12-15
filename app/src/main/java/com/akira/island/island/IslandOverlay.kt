@@ -41,6 +41,9 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -72,8 +75,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.WifiTethering
-import com.akira.island.core.GeminiChatStatus
-import com.akira.island.gemini.GeminiController
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
@@ -140,6 +141,9 @@ import com.akira.island.data.IslandSettings
 import com.akira.island.data.SettingsRepo
 import com.akira.island.data.shouldTimeOutIdle
 import com.akira.island.data.shouldUpdateDeadlines
+import com.akira.island.core.GeminiLiveStatus
+import com.akira.island.core.GeminiPhase
+import com.akira.island.data.GeminiPowerMode
 import com.akira.island.data.TapAction
 import com.akira.island.service.CallMonitor
 import com.akira.island.service.NavScreen
@@ -321,8 +325,9 @@ fun IslandOverlay(
     }
     // Смахнутый входящий не показываем, пока звонит (сбрасывает служба, когда звонить перестали)
     val callHidden by IslandBus.callHidden.collectAsState()
+    val geminiOverlay by IslandBus.geminiOverlay.collectAsState()
     val geminiLive by IslandBus.geminiLive.collectAsState()
-    val geminiChat by IslandBus.geminiChat.collectAsState()
+    val geminiTask by IslandBus.geminiTask.collectAsState()
     val pairly by IslandBus.pairly.collectAsState()
     val pulse by IslandBus.chargingPulse.collectAsState()
     val charging = chargingActivity(
@@ -336,16 +341,19 @@ fun IslandOverlay(
         call, callHidden, notice, s, foreground, timer, payReady, torch,
         liveActive, stopwatch, chronoActive, media, progress, hotspot,
         charging, inbox, nextAlarm, alarmNow, focus, pinned,
-        geminiLive, geminiChat, pairly,
+        geminiOverlay, geminiLive, geminiTask, pairly,
     ) {
         buildList {
             // Входящий звонок важнее всего, как на iPhone
             if (call != null && call.incoming && !callHidden) add(Act.CallA(call))
-            notice?.let { n ->
-                // Hide only the presentation while its source is in front. Do not cancel the Android
-                // notification or remove history; returning before expiry can show the banner again.
-                val source = n.message?.pkg ?: n.live?.pkg ?: n.openPkg ?: n.alarm?.pkg
-                if (!s.hideWhenSourceOpen || source == null || source != foreground) add(Act.NoticeA(n))
+            val hideClutter = s.cardGemini && geminiOverlay != null && s.geminiPowerMode == GeminiPowerMode.HIDE_CLUTTER
+            if (!hideClutter) {
+                notice?.let { n ->
+                    // Hide only the presentation while its source is in front. Do not cancel the Android
+                    // notification or remove history; returning before expiry can show the banner again.
+                    val source = n.message?.pkg ?: n.live?.pkg ?: n.openPkg ?: n.alarm?.pkg
+                    if (!s.hideWhenSourceOpen || source == null || source != foreground) add(Act.NoticeA(n))
+                }
             }
 
             val persistent = mutableListOf<Act>()
@@ -354,8 +362,11 @@ fun IslandOverlay(
             // Оплата телефоном — пока ждём терминал, она главнее остального
             payReady?.let { persistent += Act.PayA(it) }
             if (call != null && !call.incoming) persistent += Act.CallA(call)
-            if (s.cardGemini && geminiChat.active) persistent += Act.GeminiChatA(geminiChat)
+            if (s.cardGemini && geminiOverlay != null && s.geminiPowerMode != GeminiPowerMode.AURA_ONLY) {
+                persistent += Act.GeminiOverlayA(geminiOverlay!!)
+            }
             if (s.cardGemini && geminiLive != null) persistent += Act.GeminiLiveA(geminiLive!!)
+            if (s.cardGemini && s.geminiTasks && geminiTask != null) persistent += Act.GeminiTaskA(geminiTask!!)
             if (torch.on && s.cardTorch) persistent += Act.TorchA(torch)
             if (t != null && !t.ringing) persistent += Act.TimerA(t)
             if (s.cardLive) liveActive.maxByOrNull { it.postTime }?.let { persistent += Act.LiveA(it) }
@@ -438,12 +449,9 @@ fun IslandOverlay(
     LaunchedEffect(focusGone) { if (focusGone) Controls.collapse() }
 
     // «Сворачивать раскрытый остров»: если его столько секунд не трогают, он сворачивается сам
-    LaunchedEffect(showExpanded, s.autoCollapseSec, geminiChat.inputActive, geminiChat.status) {
+    LaunchedEffect(showExpanded, s.autoCollapseSec) {
         val limit = s.autoCollapseSec * 1000L
         if (!showExpanded || limit <= 0) return@LaunchedEffect
-        if (IslandBus.isInputFocused || geminiChat.status == GeminiChatStatus.THINKING || geminiChat.status == GeminiChatStatus.STREAMING) {
-            return@LaunchedEffect
-        }
         val opened = SystemClock.elapsedRealtime()
         while (true) {
             val idle = SystemClock.elapsedRealtime() - maxOf(opened, IslandBus.lastTouch)
@@ -902,6 +910,28 @@ internal fun IslandBody(
         onBackdropSampler?.invoke { reportBackdrop() }
         onDispose { onBackdropSampler?.invoke(null) }
     }
+    val bodyScreenOn = if (preview) true else IslandBus.screenOn.collectAsState().value
+    val bodyGeminiOverlay = if (preview) null else IslandBus.geminiOverlay.collectAsState().value
+    val bodyGeminiLive = if (preview) null else IslandBus.geminiLive.collectAsState().value
+    val geminiRimActive = s.cardGemini && !calibrating && !s.reduceEffects && bodyScreenOn &&
+        (bodyGeminiOverlay != null || (bodyGeminiLive != null && bodyGeminiLive.status != GeminiLiveStatus.PAUSED))
+    var geminiAngle = 0f
+    var geminiPulse = 0.6f
+    if (geminiRimActive) {
+        val inf = rememberInfiniteTransition(label = "geminiRim")
+        geminiAngle = inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(2_800, easing = LinearEasing)),
+            label = "geminiAngle",
+        ).value
+        geminiPulse = inf.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1_100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "geminiPulse",
+        ).value
+    }
     Box(
         Modifier
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
@@ -939,10 +969,21 @@ internal fun IslandBody(
                     artworkBackdrop = playerBackdrop, touchHighlight = playerHighlight, rotation = cardRotation),
             )
             .then(
-                if (egg && !calibrating) {
+                if ((egg || geminiRimActive) && !calibrating) {
                     Modifier.drawWithContent {
                         drawContent()
-                        eggRim(corner.value.coerceAtLeast(0.dp).toPx(), s.notch)
+                        if (egg) eggRim(corner.value.coerceAtLeast(0.dp).toPx(), s.notch)
+                        if (geminiRimActive) {
+                            val speaking = bodyGeminiOverlay?.phase == GeminiPhase.SPEAKING ||
+                                bodyGeminiLive?.status == GeminiLiveStatus.SPEAKING
+                            geminiRim(
+                                corner = corner.value.coerceAtLeast(0.dp).toPx(),
+                                notch = s.notch,
+                                phaseAngle = geminiAngle,
+                                pulse = geminiPulse,
+                                intensity = if (speaking) 1f else 0.78f,
+                            )
+                        }
                     }
                 } else {
                     Modifier
@@ -1235,7 +1276,6 @@ private val Act.expansionTarget: String get() = if (this is Act.ChargingA) Act.I
 private fun onTap(context: Context, act: Act, expanded: Boolean, s: IslandSettings) {
     if (expanded) {
         if (act is Act.MediaA && s.playerGradient) return
-        if (act is Act.GeminiChatA && (IslandBus.isInputFocused || act.c.status == GeminiChatStatus.THINKING || act.c.status == GeminiChatStatus.STREAMING)) return
 
         Controls.collapse()
         return
@@ -1260,7 +1300,8 @@ private fun onTap(context: Context, act: Act, expanded: Boolean, s: IslandSettin
                 }
                 return
             }
-            act.n.openPkg?.let { Controls.openApp(context, it) }
+            val opened = act.n.openIntent?.let { Controls.send(context, it) } ?: false
+            if (!opened) act.n.openPkg?.let { Controls.openApp(context, it) }
             act.n.alarm?.let { openAlarm(context, it) }
             IslandBus.notice.value = null
         }
@@ -1307,7 +1348,8 @@ private fun perform(context: Context, action: TapAction, act: Act) {
         TapAction.SCROLL_TOP -> Unit // Handled above, including the idle island and transient cards.
         TapAction.NOTHING -> Unit
         TapAction.DISMISS_NOTIFICATION -> Unit
-        TapAction.LAUNCH_GEMINI -> GeminiController.triggerGemini(context)
+        TapAction.LAUNCH_GEMINI -> Controls.openGemini(context)
+        TapAction.ASK_GEMINI_SCREEN -> Controls.askGeminiAboutScreen()
     }
 }
 
@@ -1320,7 +1362,9 @@ private fun Act.surfaceAccent(): Color? = when (this) {
     is Act.TorchA -> Tints.Yellow
     is Act.ProgressA, is Act.HotspotA -> Tints.Blue
     is Act.LiveA -> liveTint(l.kind)
-    is Act.GeminiLiveA, is Act.GeminiChatA -> GeminiBlue
+    is Act.GeminiOverlayA -> if (g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue
+    is Act.GeminiLiveA -> GeminiBlue
+    is Act.GeminiTaskA -> GeminiCyan
     is Act.PairlyA -> p.accent
     else -> null
 }
@@ -1420,11 +1464,23 @@ private fun BubbleContent(act: Act, s: IslandSettings, h: Dp) {
             is Act.HotspotA -> Icon(androidx.compose.material.icons.Icons.Rounded.WifiTethering,
                 tr("Точка доступа", "Hotspot"), tint = Tints.Blue, modifier = Modifier.size(inner))
             is Act.InboxA -> AppIcon(act.items.last().appIcon, inner, Ios.chatbubble, Tints.Blue)
+            is Act.GeminiOverlayA -> Icon(
+                Icons.Rounded.AutoAwesome,
+                "Gemini",
+                tint = if (act.g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue,
+                modifier = Modifier.size(inner * 0.78f),
+            )
             is Act.GeminiLiveA -> Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.78f))
-            is Act.GeminiChatA -> if (act.c.status == GeminiChatStatus.THINKING || act.c.status == GeminiChatStatus.STREAMING) {
-                ProgressRing(null, GeminiBlue, Modifier.size(inner), stroke = 2.5.dp, animate = !s.reduceEffects)
-            } else {
-                Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.78f))
+            is Act.GeminiTaskA -> {
+                val frac = if (act.t.max > 0) (act.t.progress.toFloat() / act.t.max).coerceIn(0f, 1f) else null
+                ProgressRing(
+                    if (act.t.indeterminate) null else frac,
+                    GeminiCyan,
+                    Modifier.size(inner),
+                    stroke = 2.4.dp,
+                    animate = !s.reduceEffects,
+                )
+                Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(inner * 0.52f))
             }
             is Act.PairlyA -> {
                 ProgressRing(act.p.progress, act.p.accent, Modifier.size(inner), stroke = 2.5.dp)

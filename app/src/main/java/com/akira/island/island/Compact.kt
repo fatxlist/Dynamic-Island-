@@ -373,9 +373,11 @@ private fun CompactContentBody(act: Act, s: IslandSettings, wideWidth: Dp, below
             baseWidth = baseW,
         )
 
+        is Act.GeminiOverlayA -> GeminiOverlayCompact(act.g, s)
+
         is Act.GeminiLiveA -> GeminiLiveCompact(act.g, s)
 
-        is Act.GeminiChatA -> GeminiChatCompact(act.c, s)
+        is Act.GeminiTaskA -> GeminiTaskCompact(act.t, s)
 
         is Act.PairlyA -> PairlyCompact(act.p, s)
 
@@ -869,7 +871,11 @@ internal fun MessageCard(n: Notice, m: AppMessage, s: IslandSettings, @Suppress(
                         TextAction(tr("Ответить", "Reply"), accent) {}
                         TextAction(tr("Пометить прочитанным", "Mark as read"), accent) {}
                     }
-                } else if (m.actions.isNotEmpty() && !locked) {
+                } else if (!locked && (m.actions.isNotEmpty() ||
+                    (s.msgActions && s.cardGemini && s.geminiMsgAction &&
+                        m.pkg != com.akira.island.service.GeminiLiveMonitor.PKG_BARD &&
+                        (m.text.isNotBlank() || n.title.isNotBlank())))
+                ) {
                     // Полные подписи; при крупном шрифте следующая кнопка переходит на новую строку.
                     FlowRow(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp),
@@ -883,6 +889,14 @@ internal fun MessageCard(n: Notice, m: AppMessage, s: IslandSettings, @Suppress(
                                     Controls.send(context, a.intent)
                                     IslandBus.notice.value = null
                                 }
+                            }
+                        }
+                        if (s.cardGemini && s.geminiMsgAction &&
+                            m.pkg != com.akira.island.service.GeminiLiveMonitor.PKG_BARD &&
+                            (m.text.isNotBlank() || n.title.isNotBlank())
+                        ) {
+                            TextAction(tr("В Gemini", "To Gemini"), GeminiBlue, size = 14.sp) {
+                                Controls.shareToGemini(context, n.title, m.text)
                             }
                         }
                     }

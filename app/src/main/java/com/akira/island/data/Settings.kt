@@ -113,6 +113,7 @@ enum class TapAction(private val ru: String, private val en: String) {
     DISMISS_NOTIFICATION("Удалить уведомление", "Dismiss notification"),
     SCROLL_TOP("Прокрутить наверх", "Scroll to top"),
     LAUNCH_GEMINI("Открыть Gemini", "Open Gemini"),
+    ASK_GEMINI_SCREEN("Спросить Gemini про экран", "Ask Gemini about screen"),
     ;
 
     val title: String get() = tr(ru, en)
@@ -130,6 +131,7 @@ enum class QuickAction(private val ru: String, private val en: String, private v
     RINGER("Режим звука", "Sound mode", "Звук", "Sound"),
     DND("Не беспокоить", "Do Not Disturb", "Не беспокоить", "Do Not Disturb"),
     GEMINI("Gemini", "Gemini", "Gemini", "Gemini"),
+    GEMINI_SCREEN("Gemini про экран", "Gemini screen", "Экран AI", "Screen AI"),
     ;
 
     val title: String get() = tr(ru, en)
@@ -137,10 +139,10 @@ enum class QuickAction(private val ru: String, private val en: String, private v
 }
 
 @Serializable
-enum class GeminiTriggerMode(private val ru: String, private val en: String) {
-    AUTO("Авто (чат в острове или приложение)", "Auto (island chat or app)"),
-    EMBEDDED("Чат в острове", "Island chat"),
-    SYSTEM("Приложение Gemini", "Gemini app"),
+enum class GeminiPowerMode(private val ru: String, private val en: String) {
+    AURA_CAPSULE("Ореол и капсула", "Aura & capsule"),
+    AURA_ONLY("Только ореол", "Aura only"),
+    HIDE_CLUTTER("Скрыть лишние плашки", "Clear clutter"),
     ;
 
     val title: String get() = tr(ru, en)
@@ -280,11 +282,14 @@ data class IslandSettings(
     val msgActions: Boolean = true,
     /** Навигация, такси и доставка — «живые активности» из постоянных уведомлений */
     val cardLive: Boolean = true,
-    /** Интеграция с Gemini (Live-сессии и встроенный чат) */
+    /** Интеграция с Gemini (Live-сессии, оверлей по кнопке питания, задачи) */
     val cardGemini: Boolean = true,
-    val geminiModel: String = "gemini-2.5-flash",
-    val geminiSystemPrompt: String = "",
-    val geminiQuickMode: GeminiTriggerMode = GeminiTriggerMode.AUTO,
+    val geminiPowerReact: Boolean = true,
+    val geminiPowerMode: GeminiPowerMode = GeminiPowerMode.AURA_CAPSULE,
+    val geminiAudioSync: Boolean = true,
+    val geminiTasks: Boolean = true,
+    val geminiMsgAction: Boolean = true,
+    val geminiShizuku: Boolean = false,
     /** Интеграция с Pairly (расписание пар) */
     val cardPairly: Boolean = true,
     /** Будильник: за 12 часов до него — время подъёма и сколько осталось спать */

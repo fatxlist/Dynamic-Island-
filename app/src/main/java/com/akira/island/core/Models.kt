@@ -354,6 +354,7 @@ data class Notice(
     val alarm: AlarmInfo? = null,
     /** Новая версия для плашки NoticeStyle.UPDATE; null — уже обновились */
     val update: com.akira.island.update.Release? = null,
+    val openIntent: PendingIntent? = null,
     val id: Long = ids.incrementAndGet(),
 ) {
     private companion object {
@@ -381,6 +382,36 @@ fun formatDuration(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
+enum class GeminiPhase { INVOKING, LISTENING, THINKING, SPEAKING }
+enum class GeminiOverlaySource { WINDOW, AUDIO, SHIZUKU, PREVIEW }
+
+@Immutable
+data class GeminiOverlayState(
+    val phase: GeminiPhase,
+    val startedAt: Long,
+    val source: GeminiOverlaySource,
+)
+
+enum class GeminiTaskKind { DEEP_RESEARCH, GENERATION, AUDIO_OVERVIEW, BACKGROUND }
+
+@Immutable
+data class GeminiTaskState(
+    val key: String,
+    val pkg: String,
+    val kind: GeminiTaskKind,
+    val title: String,
+    val subtitle: String,
+    val progress: Int,
+    val max: Int,
+    val indeterminate: Boolean,
+    val playing: Boolean,
+    val startedAt: Long,
+    val postTime: Long,
+    val open: PendingIntent?,
+    val stop: PendingIntent?,
+    val icon: ImageBitmap?,
+)
+
 enum class GeminiLiveStatus { LISTENING, SPEAKING, PAUSED }
 
 @Immutable
@@ -396,19 +427,6 @@ data class GeminiLiveState(
     val stop: PendingIntent?,
     val open: PendingIntent?,
     val icon: ImageBitmap?,
-)
-
-enum class GeminiChatStatus { IDLE, THINKING, STREAMING, DONE, ERROR }
-
-@Immutable
-data class GeminiChatState(
-    val active: Boolean = false,
-    val inputActive: Boolean = false,
-    val prompt: String = "",
-    val response: String = "",
-    val status: GeminiChatStatus = GeminiChatStatus.IDLE,
-    val error: String? = null,
-    val updatedAt: Long = 0L,
 )
 
 enum class PairlyState { UPCOMING_FIRST, ONGOING, RECESS, GAP, FINISHED }

@@ -6,8 +6,9 @@ import com.akira.island.core.InboxItem
 import com.akira.island.core.BatteryInfo
 import com.akira.island.core.CallInfo
 import com.akira.island.core.ChronoInfo
-import com.akira.island.core.GeminiChatState
 import com.akira.island.core.GeminiLiveState
+import com.akira.island.core.GeminiOverlayState
+import com.akira.island.core.GeminiTaskState
 import com.akira.island.core.LiveInfo
 import com.akira.island.core.MediaInfo
 import com.akira.island.core.Notice
@@ -74,11 +75,15 @@ sealed class Act(val id: String, val transient: Boolean = false) {
     @Immutable
     data class InboxA(val items: List<InboxItem>) : Act("inbox")
     @Immutable
+    data class GeminiOverlayA(val g: GeminiOverlayState) : Act("gemini-overlay")
+    @Immutable
     data class GeminiLiveA(val g: GeminiLiveState) : Act("gemini-live") {
         override val pkg: String get() = g.pkg
     }
     @Immutable
-    data class GeminiChatA(val c: GeminiChatState) : Act("gemini-chat")
+    data class GeminiTaskA(val t: GeminiTaskState) : Act("gemini-task") {
+        override val pkg: String get() = t.pkg
+    }
     @Immutable
     data class PairlyA(val p: PairlyInfo) : Act("pairly") {
         override val pkg: String get() = p.pkg

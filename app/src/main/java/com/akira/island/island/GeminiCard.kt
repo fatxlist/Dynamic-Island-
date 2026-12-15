@@ -1,10 +1,6 @@
 package com.akira.island.island
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,60 +8,277 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.akira.island.core.Controls
-import com.akira.island.core.GeminiChatState
-import com.akira.island.core.GeminiChatStatus
 import com.akira.island.core.GeminiLiveState
 import com.akira.island.core.GeminiLiveStatus
-import com.akira.island.core.IslandBus
+import com.akira.island.core.GeminiOverlayState
+import com.akira.island.core.GeminiPhase
+import com.akira.island.core.GeminiTaskKind
+import com.akira.island.core.GeminiTaskState
 import com.akira.island.core.Tints
 import com.akira.island.core.formatDuration
 import com.akira.island.core.tr
 import com.akira.island.data.IslandSettings
-import com.akira.island.gemini.GeminiController
-import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal val GeminiBlue = Color(0xFF4285F4)
+internal val GeminiCyan = Color(0xFF24C1E0)
 internal val GeminiPurple = Color(0xFF9B72CB)
+internal val GeminiPink = Color(0xFFD96570)
+
+internal fun DrawScope.geminiRim(
+    corner: Float,
+    notch: Boolean,
+    phaseAngle: Float,
+    pulse: Float,
+    intensity: Float = 0.85f,
+) {
+    if (intensity <= 0.01f) return
+    val w = (1.6f + 1.2f * pulse).dp.toPx()
+    val rad = (phaseAngle * PI / 180.0)
+    val rx = (size.width * 0.45f) * cos(rad).toFloat()
+    val ry = (size.height * 0.45f) * sin(rad).toFloat()
+    val brush = Brush.linearGradient(
+        colors = listOf(GeminiBlue, GeminiCyan, GeminiPurple, GeminiPink, GeminiBlue),
+        start = Offset(center.x - rx, center.y - ry),
+        end = Offset(center.x + rx, center.y + ry),
+    )
+    drawIslandRect(
+        brush = brush,
+        topLeft = Offset(w / 2f, w / 2f),
+        size = Size(size.width - w, size.height - w),
+        corner = (corner - w / 2f).coerceAtLeast(0f),
+        notch = notch,
+        style = Stroke(w),
+        alpha = (intensity * (0.62f + 0.38f * pulse)).coerceIn(0f, 1f),
+    )
+}
+
+@Composable
+fun GeminiOverlayCompact(g: GeminiOverlayState, s: IslandSettings) {
+    val h = activeHeight(s)
+    val gap = compactGap(s)
+    val side = sideMax(s)
+    val baseW = s.widthDp.dp + s.activeWidth.dp
+    val tint = if (g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue
+    CompactRow(
+        h, gap, side * 1.4f,
+        left = {
+            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = tint, modifier = Modifier.size(h * 0.54f))
+        },
+        right = {
+            if (g.phase == GeminiPhase.INVOKING || g.phase == GeminiPhase.THINKING) {
+                ProgressRing(null, GeminiCyan, Modifier.size(h * 0.48f), stroke = 2.4.dp, animate = !s.reduceEffects)
+            } else {
+                Equalizer(tint, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
+            }
+        },
+        baseWidth = baseW,
+    )
+}
+
+@Composable
+fun GeminiOverlayExpanded(g: GeminiOverlayState, s: IslandSettings) {
+    val context = LocalContext.current
+    val now = rememberAlignedWallNow(g.startedAt, countDown = false, active = true)
+    val statusText = when (g.phase) {
+        GeminiPhase.INVOKING -> tr("Вызов Gemini…", "Summoning Gemini…")
+        GeminiPhase.LISTENING -> tr("Слушает…", "Listening…")
+        GeminiPhase.THINKING -> tr("Думает…", "Thinking…")
+        GeminiPhase.SPEAKING -> tr("Отвечает…", "Speaking…")
+    }
+    val tint = if (g.phase == GeminiPhase.SPEAKING) GeminiPurple else GeminiBlue
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(tint.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = tint, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Gemini", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold.island)
+                Text(statusText, color = GeminiCyan, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                formatDuration((now - g.startedAt).coerceAtLeast(0L)),
+                color = tint,
+                fontSize = 15.sp,
+                style = Digits,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Equalizer(
+            color = tint,
+            playing = g.phase == GeminiPhase.LISTENING || g.phase == GeminiPhase.SPEAKING,
+            animate = s.liveEqualizer && !s.reduceEffects,
+            modifier = Modifier.fillMaxWidth().height(26.dp),
+            bars = 11,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                icon = Icons.Rounded.OpenInNew,
+                text = tr("Открыть", "Open"),
+                modifier = Modifier.weight(1f),
+                bg = GeminiBlue.copy(alpha = 0.22f),
+                fg = Color.White,
+                compact = true,
+            ) { Controls.openGemini(context) }
+            PillButton(
+                icon = Icons.Rounded.Screenshot,
+                text = tr("Экран", "Screen"),
+                modifier = Modifier.weight(1f),
+                compact = true,
+            ) { Controls.askGeminiAboutScreen() }
+            PillButton(
+                icon = Ios.close,
+                text = tr("Скрыть", "Hide"),
+                modifier = Modifier.weight(1f),
+                bg = Tints.Red.copy(alpha = 0.22f),
+                fg = Tints.Red,
+                compact = true,
+            ) { Controls.hideGeminiOverlay() }
+        }
+    }
+}
+
+@Composable
+fun GeminiTaskCompact(t: GeminiTaskState, s: IslandSettings) {
+    val h = activeHeight(s)
+    val gap = compactGap(s)
+    val side = sideMax(s)
+    val baseW = s.widthDp.dp + s.activeWidth.dp
+    val fraction = if (t.max > 0) (t.progress.toFloat() / t.max).coerceIn(0f, 1f) else null
+    CompactRow(
+        h, gap, side * 1.4f,
+        left = {
+            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(h * 0.54f))
+        },
+        right = {
+            if (t.kind == GeminiTaskKind.AUDIO_OVERVIEW && t.playing) {
+                Equalizer(GeminiPurple, true, s.liveEqualizer, Modifier.size(h * 0.65f, h * 0.42f), bars = 5)
+            } else {
+                ProgressRing(
+                    progress = if (t.indeterminate) null else fraction,
+                    color = GeminiCyan,
+                    modifier = Modifier.size(h * 0.5f),
+                    stroke = 2.4.dp,
+                    animate = !s.reduceEffects,
+                )
+            }
+        },
+        baseWidth = baseW,
+    )
+}
+
+@Composable
+fun GeminiTaskExpanded(t: GeminiTaskState, s: IslandSettings) {
+    val context = LocalContext.current
+    val badge = when (t.kind) {
+        GeminiTaskKind.DEEP_RESEARCH -> "Deep Research"
+        GeminiTaskKind.GENERATION -> tr("Генерация", "Generating")
+        GeminiTaskKind.AUDIO_OVERVIEW -> "Audio Overview"
+        GeminiTaskKind.BACKGROUND -> tr("Задача Gemini", "Gemini task")
+    }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppIcon(t.icon, 42.dp, Icons.Rounded.AutoAwesome, GeminiBlue)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(badge, color = GeminiCyan, fontSize = 12.sp, fontWeight = FontWeight.Medium.island)
+                Text(t.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold.island,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (t.subtitle.isNotBlank()) {
+                    Text(t.subtitle, color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (t.max > 0 || t.indeterminate) {
+            Spacer(Modifier.height(12.dp))
+            if (t.indeterminate || t.max <= 0) {
+                LinearProgressIndicator(
+                    color = GeminiCyan,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { (t.progress.toFloat() / t.max).coerceIn(0f, 1f) },
+                    color = GeminiCyan,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (t.kind == GeminiTaskKind.AUDIO_OVERVIEW && Controls.geminiMediaController != null) {
+                PillButton(
+                    icon = if (t.playing) Ios.pause else Ios.play,
+                    text = if (t.playing) tr("Пауза", "Pause") else tr("Играть", "Play"),
+                    modifier = Modifier.weight(1f),
+                    bg = GeminiPurple.copy(alpha = 0.24f),
+                    fg = Color.White,
+                    compact = true,
+                ) { Controls.toggleGeminiAudioPlayback() }
+            }
+            PillButton(
+                icon = Icons.Rounded.OpenInNew,
+                text = tr("Открыть", "Open"),
+                modifier = Modifier.weight(1f),
+                bg = GeminiBlue.copy(alpha = 0.22f),
+                fg = Color.White,
+                compact = true,
+            ) {
+                if (!Controls.send(context, t.open)) Controls.openGemini(context) else Controls.collapse()
+            }
+            t.stop?.let { stopAction ->
+                PillButton(
+                    icon = Ios.stop,
+                    text = tr("Стоп", "Stop"),
+                    modifier = Modifier.weight(1f),
+                    bg = Tints.Red.copy(alpha = 0.22f),
+                    fg = Tints.Red,
+                    compact = true,
+                ) {
+                    Controls.send(context, stopAction)
+                    Controls.collapse()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun GeminiLiveCompact(g: GeminiLiveState, s: IslandSettings) {
@@ -166,238 +379,6 @@ fun GeminiLiveExpanded(g: GeminiLiveState, s: IslandSettings) {
                 ) {
                     Controls.send(context, stopAction)
                     Controls.collapse()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun GeminiChatCompact(c: GeminiChatState, s: IslandSettings) {
-    val h = activeHeight(s)
-    val gap = compactGap(s)
-    val side = sideMax(s)
-    val baseW = s.widthDp.dp + s.activeWidth.dp
-    val busy = c.status == GeminiChatStatus.THINKING || c.status == GeminiChatStatus.STREAMING
-    CompactRow(
-        h, gap, side * 1.5f,
-        left = {
-            Icon(Icons.Rounded.AutoAwesome, "Gemini", tint = GeminiBlue, modifier = Modifier.size(h * 0.54f))
-        },
-        right = {
-            if (busy) {
-                ProgressRing(null, GeminiBlue, Modifier.size(h * 0.5f), stroke = 2.5.dp, animate = !s.reduceEffects)
-            } else {
-                Text(
-                    if (c.status == GeminiChatStatus.DONE) tr("Ответ", "Reply") else "Gemini",
-                    color = if (c.status == GeminiChatStatus.ERROR) Tints.Red else GeminiBlue,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold.island,
-                    maxLines = 1,
-                )
-            }
-        },
-        baseWidth = baseW,
-    )
-}
-
-@Composable
-fun GeminiChatExpanded(c: GeminiChatState, s: IslandSettings) {
-    val context = LocalContext.current
-    val locked by IslandBus.locked.collectAsState()
-    var draft by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(c.inputActive, locked) {
-        if (c.inputActive && !locked) {
-            repeat(3) {
-                delay(180)
-                runCatching { focusRequester.requestFocus() }
-                keyboard?.show()
-            }
-        }
-    }
-
-    val busy = c.status == GeminiChatStatus.THINKING || c.status == GeminiChatStatus.STREAMING
-    val statusChip = when (c.status) {
-        GeminiChatStatus.IDLE -> tr("Готов", "Ready")
-        GeminiChatStatus.THINKING -> tr("Думает…", "Thinking…")
-        GeminiChatStatus.STREAMING -> tr("Пишет…", "Streaming…")
-        GeminiChatStatus.DONE -> tr("Готово", "Done")
-        GeminiChatStatus.ERROR -> tr("Ошибка", "Error")
-    }
-
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.AutoAwesome, null, tint = GeminiBlue, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Gemini", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold.island)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                statusChip,
-                color = if (c.status == GeminiChatStatus.ERROR) Tints.Red else GeminiPurple,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium.island,
-                modifier = Modifier.weight(1f),
-            )
-            RoundButton(Icons.Rounded.OpenInNew, size = 32.dp, iconScale = 0.54f, label = tr("Открыть", "Open")) {
-                Controls.openGemini(context)
-            }
-            Spacer(Modifier.width(6.dp))
-            RoundButton(Ios.close, size = 32.dp, iconScale = 0.54f, label = tr("Закрыть", "Close")) {
-                GeminiController.dismissChat()
-            }
-        }
-
-        if (c.prompt.isNotBlank() || c.response.isNotBlank() || c.error != null) {
-            Spacer(Modifier.height(10.dp))
-            val scroll = rememberScrollState()
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = (s.expandedMaxHeight - 165).coerceIn(80, 260).dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .verticalScroll(scroll)
-                    .padding(12.dp),
-            ) {
-                if (c.prompt.isNotBlank()) {
-                    Text(
-                        c.prompt,
-                        color = Color.White.copy(alpha = 0.58f),
-                        fontSize = 13.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-                when {
-                    c.error != null -> Text(c.error, color = Tints.Red, fontSize = 14.sp)
-                    c.response.isNotBlank() -> Text(
-                        c.response,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        modifier = Modifier.clickable {
-                            val cm = context.getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(ClipData.newPlainText("Gemini", c.response))
-                            Toast.makeText(context, tr("Скопировано", "Copied"), Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                    busy -> Text(tr("Генерирую ответ…", "Generating reply…"), color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp)
-                }
-            }
-            if (c.response.isNotBlank() && !busy) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(
-                        icon = Icons.Rounded.AutoAwesome,
-                        text = tr("Уточнить", "Follow up"),
-                        modifier = Modifier.weight(1f),
-                        compact = true,
-                    ) {
-                        draft = ""
-                        GeminiController.openChat(focusInput = true)
-                    }
-                    PillButton(
-                        icon = Ios.refresh,
-                        text = tr("Очистить", "Clear"),
-                        compact = true,
-                    ) {
-                        draft = ""
-                        GeminiController.clearChat()
-                    }
-                }
-            }
-        } else {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                tr("Спросите что угодно — ответ появится прямо в острове.", "Ask anything — the reply appears right in the island."),
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 13.sp,
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-        if (locked) {
-            Text(
-                tr("Разблокируйте телефон для ввода", "Unlock to ask Gemini"),
-                color = Tints.Gray,
-                fontSize = 13.sp,
-            )
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable {
-                            if (!c.inputActive) GeminiController.openChat(focusInput = true)
-                        }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (c.inputActive) {
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontFamily = IslandType.family),
-                            cursorBrush = SolidColor(GeminiBlue),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = {
-                                val text = draft
-                                draft = ""
-                                GeminiController.submit(context, text)
-                            }),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                            decorationBox = { inner ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (draft.isEmpty()) {
-                                        Text(tr("Спросить Gemini…", "Ask Gemini…"), color = Tints.Gray, fontSize = 15.sp, maxLines = 1)
-                                    }
-                                    inner()
-                                }
-                            },
-                        )
-                    } else {
-                        Text(
-                            tr("Спросить Gemini…", "Ask Gemini…"),
-                            color = Tints.Gray,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                if (busy) {
-                    RoundButton(
-                        Ios.stop,
-                        size = 40.dp,
-                        bg = Tints.Red.copy(alpha = 0.25f),
-                        fg = Tints.Red,
-                        iconScale = 0.5f,
-                    ) { GeminiController.cancelGeneration() }
-                } else {
-                    val ready = draft.isNotBlank() && c.inputActive
-                    RoundButton(
-                        Icons.Rounded.Send,
-                        size = 40.dp,
-                        bg = if (ready) GeminiBlue else GeminiBlue.copy(alpha = 0.35f),
-                        fg = Color.White,
-                        iconScale = 0.5f,
-                    ) {
-                        if (!c.inputActive) {
-                            GeminiController.openChat(focusInput = true)
-                        } else if (draft.isNotBlank()) {
-                            val text = draft
-                            draft = ""
-                            GeminiController.submit(context, text)
-                        }
-                    }
                 }
             }
         }

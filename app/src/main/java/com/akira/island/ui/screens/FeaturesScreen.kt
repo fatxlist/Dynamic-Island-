@@ -115,7 +115,7 @@ fun FeaturesScreen(open: (Screen) -> Unit) {
                 tr("Синхронный текст в раскрытом плеере", "Synced lyrics in the expanded player"),
                 color = Tile.Pink, onClick = { open(Screen.LYRICS) }) { Arrow() }
             GroupItem(Pos.Last, Icons.Rounded.AutoAwesome, "Gemini",
-                tr("Gemini Live и встроенный чат в острове", "Gemini Live and embedded chat in the island"),
+                tr("Кнопка питания, Live-аудио, задачи и быстрые действия", "Power button, Live audio sync, tasks & quick actions"),
                 color = Tile.Blue, onClick = { open(Screen.GEMINI) }) { Arrow() }
         }
 
@@ -489,7 +489,7 @@ private val QuickAction.settingsIcon: ImageVector
         QuickAction.LOCK -> Icons.Rounded.Lock
         QuickAction.RINGER -> Icons.AutoMirrored.Rounded.VolumeUp
         QuickAction.DND -> Icons.Rounded.DoNotDisturbOn
-        QuickAction.GEMINI -> Icons.Rounded.AutoAwesome
+        QuickAction.GEMINI, QuickAction.GEMINI_SCREEN -> Icons.Rounded.AutoAwesome
     }
 
 /** Подпись к кнопке — только там, где непонятно по названию */
@@ -502,8 +502,8 @@ private val QuickAction.hint: String?
             "Ring → vibrate → silent. For Silent, Android asks for Do Not Disturb access")
         QuickAction.DND -> tr("Включает и выключает «Не беспокоить». В первый раз Android попросит доступ",
             "Turns Do Not Disturb on and off. The first time, Android asks for access")
-        QuickAction.GEMINI -> tr("Открывает чат Gemini в острове или приложение Gemini",
-            "Opens Gemini chat in the island or the Gemini app")
+        QuickAction.GEMINI -> tr("Открывает системное приложение Gemini", "Opens the Gemini app")
+        QuickAction.GEMINI_SCREEN -> tr("На миг прячет остров и открывает Gemini для анализа экрана", "Briefly hides the island and opens Gemini to inspect the screen")
         else -> null
     }
 

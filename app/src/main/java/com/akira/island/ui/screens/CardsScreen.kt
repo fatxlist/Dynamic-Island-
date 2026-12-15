@@ -145,7 +145,7 @@ fun CardsScreen(onBack: () -> Unit, onInstruction: () -> Unit) {
         SectionHeader(tr("Интеграции", "Integrations"))
         Group {
             GroupToggle(Pos.First, Icons.Rounded.AutoAwesome, "Gemini",
-                tr("Сессии Gemini Live и встроенный чат в острове", "Gemini Live sessions and embedded island chat"),
+                tr("Реакция на оверлей, Live-сессии, задачи и озвучка", "Overlay reaction, Live sessions, tasks & audio overview"),
                 s.cardGemini, color = Tile.Blue) { set { copy(cardGemini = it) } }
             GroupToggle(Pos.Last, Icons.Rounded.Schedule, tr("Pairly — расписание пар", "Pairly — class schedule"),
                 tr("Текущая пара, обратный отсчёт, замены и быстрые действия", "Current class, countdown, schedule changes and quick actions"),

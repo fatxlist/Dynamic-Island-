@@ -1,8 +1,12 @@
 package com.akira.island.service
 
+import android.view.accessibility.AccessibilityWindowInfo
 import com.akira.island.core.GeminiLiveStatus
+import com.akira.island.core.GeminiPhase
+import com.akira.island.core.GeminiTaskKind
 import com.akira.island.core.PairlyState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -108,5 +112,104 @@ class PairlyAndGeminiParserTest {
         assertNotNull(fallback)
         assertEquals(PairlyState.RECESS, fallback!!.state)
         assertEquals(0.3f, fallback.progress, 0.001f)
+    }
+
+    @Test
+    fun detectsPowerButtonAssistantWindowAndAudioPhases() {
+        assertTrue(
+            isGeminiAssistantWindow(
+                pkg = GeminiLiveMonitor.PKG_GSA,
+                cls = "android.widget.FrameLayout",
+                windowType = AccessibilityWindowInfo.TYPE_SYSTEM,
+                title = null,
+            ),
+        )
+        assertTrue(
+            isGeminiAssistantWindow(
+                pkg = GeminiLiveMonitor.PKG_GSA,
+                cls = "com.google.android.apps.gsa.nga.engine.viss.NgaVoiceInteractionSessionService",
+                windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+                title = null,
+            ),
+        )
+        assertFalse(
+            isGeminiAssistantWindow(
+                pkg = GeminiLiveMonitor.PKG_GSA,
+                cls = "com.google.android.apps.search.googleapp.activity.GoogleAppActivity",
+                windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+                title = "Google",
+            ),
+        )
+
+        assertEquals(
+            GeminiPhase.INVOKING,
+            resolveGeminiOverlayPhase(true, false, false, false, false, null),
+        )
+        assertEquals(
+            GeminiPhase.LISTENING,
+            resolveGeminiOverlayPhase(true, false, true, false, false, GeminiPhase.INVOKING),
+        )
+        assertEquals(
+            GeminiPhase.THINKING,
+            resolveGeminiOverlayPhase(true, false, false, false, false, GeminiPhase.LISTENING),
+        )
+        assertEquals(
+            GeminiPhase.SPEAKING,
+            resolveGeminiOverlayPhase(true, false, false, false, true, GeminiPhase.THINKING),
+        )
+        assertNull(resolveGeminiOverlayPhase(false, false, true, false, false, GeminiPhase.LISTENING))
+
+        assertEquals(
+            GeminiLiveStatus.SPEAKING,
+            resolveGeminiLiveAudioStatus(GeminiLiveStatus.LISTENING, micActive = false, assistantSpeaking = true, audioSyncEnabled = true),
+        )
+        assertEquals(
+            GeminiLiveStatus.PAUSED,
+            resolveGeminiLiveAudioStatus(GeminiLiveStatus.PAUSED, micActive = false, assistantSpeaking = true, audioSyncEnabled = true),
+        )
+    }
+
+    @Test
+    fun detectsGeminiTasksAudioAndShizukuLogs() {
+        assertEquals(
+            GeminiTaskKind.DEEP_RESEARCH,
+            parseGeminiTaskFields(
+                pkg = GeminiLiveMonitor.PKG_BARD,
+                channelId = "research",
+                ongoing = true,
+                title = "Deep Research in progress",
+                text = "Analyzing 18 sources",
+                progress = 30,
+                max = 100,
+                indeterminate = false,
+            ),
+        )
+        assertEquals(
+            GeminiTaskKind.GENERATION,
+            parseGeminiTaskFields(
+                pkg = GeminiLiveMonitor.PKG_BARD,
+                channelId = "gen",
+                ongoing = true,
+                title = "Generating image with Imagen",
+                text = "Creating…",
+                progress = 0,
+                max = 0,
+                indeterminate = true,
+            ),
+        )
+        assertTrue(
+            isGeminiReminderConfirmation(
+                pkg = GeminiLiveMonitor.PKG_BARD,
+                ongoing = false,
+                title = "Reminder set",
+                text = "Buy milk at 18:00",
+            ),
+        )
+        assertTrue(isGeminiAudioSession(GeminiLiveMonitor.PKG_BARD, "Audio Overview", "Gemini"))
+        assertFalse(isGeminiAudioSession(GeminiLiveMonitor.PKG_GSA, "News", "Podcast"))
+
+        assertEquals(1, parseVoiceInteractionLogLine("D VoiceInteractionManagerService: showSession for user 0"))
+        assertEquals(0, parseVoiceInteractionLogLine("D NgaVoiceInteractionSession: onHide()"))
+        assertNull(parseVoiceInteractionLogLine("I ActivityManager: Start proc 1234"))
     }
 }

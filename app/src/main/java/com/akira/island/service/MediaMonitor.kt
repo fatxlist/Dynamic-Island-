@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.scale
 import androidx.palette.graphics.Palette
 import com.akira.island.core.Controls
+import com.akira.island.core.GeminiTaskKind
+import com.akira.island.core.GeminiTaskState
 import com.akira.island.core.isPlaybackLoading
 import com.akira.island.core.IslandBus
 import com.akira.island.core.Lyrics
@@ -171,7 +173,11 @@ class MediaMonitor(private val context: Context) {
         artworkRequests.cancel()
         scope.cancel()
         Controls.mediaController = null
+        Controls.geminiMediaController = null
         IslandBus.media.value = null
+        if (IslandBus.geminiTask.value?.key?.startsWith("gemini-media:") == true) {
+            IslandBus.geminiTask.value = null
+        }
         IslandBus.lyrics.value = null
         IslandBus.lyricsStatus.value = null
     }
@@ -292,8 +298,53 @@ class MediaMonitor(private val context: Context) {
     private fun refresh(metadataGraceExpired: Boolean = false) {
         val recordingPackages = IslandBus.chrono.value.values.asSequence().filter { it.isRecording }.map { it.pkg }.toSet()
         val settings = SettingsRepo.current
+        val geminiSession = bound.values.firstOrNull { bs ->
+            val pkg = bs.controller.packageName
+            val meta = bs.metadata?.trackMetadata()
+            val title = meta?.title ?: bs.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+            val artist = meta?.artist ?: bs.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+            isGeminiAudioSession(pkg, title, artist)
+        }
+        val activeGemini = geminiSession?.takeIf {
+            settings.cardGemini && settings.geminiTasks &&
+                (isPlaying(it) || IslandBus.geminiTask.value?.key == "gemini-media:${it.controller.packageName}")
+        }
+        if (activeGemini != null) {
+            Controls.geminiMediaController = activeGemini.controller
+            val pkg = activeGemini.controller.packageName
+            val mediaKey = "gemini-media:$pkg"
+            val meta = activeGemini.metadata?.trackMetadata()
+            val title = meta?.title ?: activeGemini.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+            val artist = meta?.artist ?: activeGemini.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+            val st = activeGemini.state
+            val pos = st?.position?.coerceAtLeast(0L)?.toInt() ?: 0
+            val dur = (meta?.duration ?: 0L).coerceAtLeast(0L).toInt()
+            val existing = IslandBus.geminiTask.value
+            IslandBus.geminiTask.value = GeminiTaskState(
+                key = mediaKey,
+                pkg = pkg,
+                kind = GeminiTaskKind.AUDIO_OVERVIEW,
+                title = title.ifBlank { "Audio Overview" },
+                subtitle = artist.ifBlank { "Gemini" },
+                progress = pos,
+                max = dur,
+                indeterminate = dur <= 0,
+                playing = isPlaying(activeGemini),
+                startedAt = existing?.takeIf { it.key == mediaKey }?.startedAt ?: System.currentTimeMillis(),
+                postTime = System.currentTimeMillis(),
+                open = activeGemini.controller.sessionActivity,
+                stop = null,
+                icon = NotificationParser.icon(context, pkg),
+            )
+        } else {
+            Controls.geminiMediaController = null
+            if (IslandBus.geminiTask.value?.key?.startsWith("gemini-media:") == true) {
+                IslandBus.geminiTask.value = null
+            }
+        }
         val sessions = bound.values.filter {
             it.controller.packageName !in recordingPackages && it.controller.packageName !in excludedCaptures.values &&
+                it.controller.sessionToken != geminiSession?.controller?.sessionToken &&
                 (!settings.mediaOnlySelectedApps || it.controller.packageName in settings.mediaAllowedApps)
         }
         val previous = current?.let { cur -> sessions.firstOrNull { it.controller.sessionToken == cur.sessionToken } }
@@ -626,6 +677,13 @@ class MediaMonitor(private val context: Context) {
         val LikeWords = Regex("like|нрав|favou?rite|heart|thumbs?.?up|любим|избран")
         val UndoWords = Regex("unlike|un_like|undo|remove|убрать|удалить|отмен")
     }
+}
+
+internal fun isGeminiAudioSession(pkg: String, title: String, artist: String): Boolean {
+    if (pkg == GeminiLiveMonitor.PKG_BARD) return true
+    if (pkg != GeminiLiveMonitor.PKG_GSA) return false
+    val combined = "${title.lowercase()}\n${artist.lowercase()}"
+    return "gemini" in combined || "audio overview" in combined || "аудиообзор" in combined || "read aloud" in combined
 }
 
 internal fun shouldPublishMediaUpdate(prev: MediaInfo?, next: MediaInfo, now: Long): Boolean {

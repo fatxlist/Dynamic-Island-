@@ -64,10 +64,9 @@ object IslandBus {
     /** Идёт ввод ответа на уведомление: окну острова нужен фокус, чтобы показать клавиатуру */
     val reply = MutableStateFlow<ReplyState?>(null)
     val geminiLive = MutableStateFlow<GeminiLiveState?>(null)
-    val geminiChat = MutableStateFlow(GeminiChatState())
+    val geminiOverlay = MutableStateFlow<GeminiOverlayState?>(null)
+    val geminiTask = MutableStateFlow<GeminiTaskState?>(null)
     val pairly = MutableStateFlow<PairlyInfo?>(null)
-    val inputFocused: Flow<Boolean> = combine(reply, geminiChat) { r, g -> r != null || g.inputActive }.distinctUntilChanged()
-    val isInputFocused: Boolean get() = reply.value != null || geminiChat.value.inputActive
     /** Обе оси наклона от -1 до 1, в координатах острова. */
     val glassTilt = MutableStateFlow(GlassTilt.Zero)
     /** До какого момента (elapsedRealtime) показывать пример активности — пока двигают ползунок ширины */
@@ -196,4 +195,4 @@ object IslandBus {
 }
 
 /** Команды службе: скриншот без острова, блокировка, выключение и прокрутка по явному жесту. */
-enum class ServiceCommand { SCREENSHOT, LOCK, TURN_OFF, SCROLL_TOP }
+enum class ServiceCommand { SCREENSHOT, LOCK, TURN_OFF, SCROLL_TOP, ASK_GEMINI_SCREEN }

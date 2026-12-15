@@ -104,7 +104,7 @@ private fun searchCatalog(): List<SearchItem> {
         SearchItem(tr("Не выгружать остров", "Keep the island running"), features, Screen.KEEPALIVE, "фон перезапуск остановка батарея background restart crash battery"),
         SearchItem(tr("Банки", "Banks"), features, Screen.BANKS, "банк не открывается bank blocked accessibility"),
         SearchItem(tr("Диагностика оплаты", "Payment diagnostics"), features, Screen.PAYDIAG, "NFC оплата перевод Т-Банк Belkart payment transfer"),
-        SearchItem("Gemini", features, Screen.GEMINI, "gemini ai чат ии ассистент api key live модель model"),
+        SearchItem("Gemini", features, Screen.GEMINI, "gemini ai ии ассистент live кнопка питания экран shizuku deep research таймер audio"),
         SearchItem(tr("Pairly — расписание пар", "Pairly — class schedule"), features, Screen.CARDS, "pairly пары расписание пгути уроки schedule class"),
     )
 }

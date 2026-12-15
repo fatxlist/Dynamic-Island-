@@ -97,6 +97,7 @@ class IslandService : AccessibilityService() {
     private var pendingShade = false
     private var pendingForeground = false
     private var pendingReply = false
+    private var pendingGeminiScan = false
     private val windowsTrigger = Channel<Unit>(Channel.CONFLATED)
     private data class WindowStateRequest(val pkg: String, val cls: String, val checkShade: Boolean)
     private var pendingWindowState: WindowStateRequest? = null
@@ -119,6 +120,8 @@ class IslandService : AccessibilityService() {
     private val owner = OverlayLifecycleOwner()
     private var events: SystemEvents? = null
     private var faceUnlock: com.akira.island.face.FaceUnlockController? = null
+    private var geminiMonitor: GeminiAssistantMonitor? = null
+    private var geminiShizuku: GeminiShizukuController? = null
     private var torch: TorchController? = null
     private var alarm: TimerAlarm? = null
     private var calls: CallMonitor? = null
@@ -198,6 +201,8 @@ class IslandService : AccessibilityService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
     }
     private val showAgain = Runnable { display?.alpha = 1f; scheduleBackdrop() }
+    private val launchGeminiScreen = Runnable { triggerSystemAssistantOverlay() }
+    private val restoreAfterGeminiScreen = Runnable { display?.alpha = 1f; scheduleBackdrop() }
 
     /** Поворот экрана: при «У камеры» в альбомной ориентации окно острова встаёт у края с камерой */
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
@@ -285,11 +290,13 @@ class IslandService : AccessibilityService() {
                 var doShade: Boolean
                 var doFg: Boolean
                 var doReply: Boolean
+                var doGemini: Boolean
                 var stateReq: WindowStateRequest?
                 synchronized(windowsLock) {
                     doShade = pendingShade; pendingShade = false
                     doFg = pendingForeground; pendingForeground = false
                     doReply = pendingReply; pendingReply = false
+                    doGemini = pendingGeminiScan; pendingGeminiScan = false
                     stateReq = pendingWindowState; pendingWindowState = null
                 }
                 if (!IslandBus.screenOn.value) continue
@@ -299,6 +306,8 @@ class IslandService : AccessibilityService() {
                 var fgResult: Pair<String, String>? = null
                 var shouldUpdateReqFg = false
                 var kbResult: Boolean? = null
+                var geminiResult: Boolean? = null
+                val scanGemini = doGemini || (settings.cardGemini && settings.geminiPowerReact && (doFg || stateReq != null))
                 val req = stateReq
                 withWindowSnapshot { openWindows ->
                     if (doShade) {
@@ -315,9 +324,23 @@ class IslandService : AccessibilityService() {
                     if (doReply) {
                         kbResult = keyboardShown(openWindows)
                     }
+                    if (scanGemini) {
+                        geminiResult = runCatching {
+                            openWindows.any { window ->
+                                val root = window.root ?: return@any false
+                                val wPkg = root.packageName?.toString().orEmpty()
+                                val wCls = root.className?.toString().orEmpty()
+                                val wTitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) window.title?.toString() else null
+                                @Suppress("DEPRECATION")
+                                root.recycle()
+                                isGeminiAssistantWindow(wPkg, wCls, window.type, wTitle)
+                            }
+                        }.getOrDefault(false)
+                    }
                 }
                 withContext(Dispatchers.Main.immediate) {
                     shadeResult?.let { applyShadeState(it, settings.collapseOnShade) }
+                    geminiResult?.let { geminiMonitor?.onWindowScan(it) }
                     if (req != null && shouldUpdateReqFg) {
                         updateForeground(req.pkg, req.cls)
                     } else {
@@ -326,12 +349,11 @@ class IslandService : AccessibilityService() {
                         }
                     }
                     kbResult?.let { kb ->
-                        if (IslandBus.isInputFocused) {
+                        if (IslandBus.reply.value != null) {
                             if (kb) {
                                 keyboardSeen = true
                             } else if (keyboardSeen && SystemClock.elapsedRealtime() - replySince > 1000) {
                                 IslandBus.reply.value = null
-                                com.akira.island.gemini.GeminiController.closeInput()
                             }
                         }
                     }
@@ -354,6 +376,12 @@ class IslandService : AccessibilityService() {
         WeatherRepo.start(this, scope)
         IslandBus.serviceRunning.value = display != null && touch != null
         faceUnlock = com.akira.island.face.FaceUnlockController(this, scope).also { it.start() }
+        geminiMonitor = GeminiAssistantMonitor(this, scope).also { it.start() }
+        geminiShizuku = GeminiShizukuController(this, scope) { active -> geminiMonitor?.onShizukuSession(active) }.also { it.start() }
+        Controls.hideGeminiOverlayAction = {
+            geminiMonitor?.clearOverlay()
+            geminiShizuku?.hideAssistant() ?: false
+        }
         networkRateMonitor = NetworkRates.monitor().also { it.start(scope) }
 
         // Входящий смахнули — он скрыт, пока звонит; перестал звонить — следующий входящий снова в острове.
@@ -371,16 +399,17 @@ class IslandService : AccessibilityService() {
                     ServiceCommand.LOCK -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
                     ServiceCommand.TURN_OFF -> disableSelf()
                     ServiceCommand.SCROLL_TOP -> scrollToTop?.request()
+                    ServiceCommand.ASK_GEMINI_SCREEN -> askGeminiAboutScreen()
                 }
             }
         }
 
-        // Пока вводят ответ на уведомление или запрос в Gemini, окну нужен фокус, иначе клавиатура не покажется
+        // Пока вводят ответ на уведомление, окну нужен фокус, иначе клавиатура не покажется
         scope.launch {
-            IslandBus.inputFocused.collect { focused ->
+            IslandBus.reply.collect {
                 keyboardSeen = false
                 replySince = SystemClock.elapsedRealtime()
-                setInputFocus(focused && !IslandBus.locked.value)
+                setInputFocus(it != null)
             }
         }
         // Звонит таймер, будильник «Часов» или входящий вызов: экран включается и не гаснет, пока звонит
@@ -403,15 +432,7 @@ class IslandService : AccessibilityService() {
             }
         }
         // Телефон заблокировали — отвечать с экрана блокировки нельзя
-        scope.launch {
-            IslandBus.locked.collect {
-                if (it) {
-                    IslandBus.reply.value = null
-                    com.akira.island.gemini.GeminiController.closeInput()
-                    scrollToTop?.cancel()
-                }
-            }
-        }
+        scope.launch { IslandBus.locked.collect { if (it) { IslandBus.reply.value = null; scrollToTop?.cancel() } } }
         scope.launch { IslandBus.keyguard.collect { if (it) scrollToTop?.cancel() } }
 
         // Новая версия на GitHub: проверка сама ограничена разом в 3 часа, здесь только будим её
@@ -537,11 +558,8 @@ class IslandService : AccessibilityService() {
         val drawRoot = object : FrameLayout(this) {
             // Пока вводят ответ, окно острова в фокусе и «Назад» приходит сюда: закрываем ввод, а не глотаем жест
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK && IslandBus.isInputFocused) {
-                    if (event.action == KeyEvent.ACTION_UP) {
-                        IslandBus.reply.value = null
-                        com.akira.island.gemini.GeminiController.closeInput()
-                    }
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && IslandBus.reply.value != null) {
+                    if (event.action == KeyEvent.ACTION_UP) IslandBus.reply.value = null
                     return true
                 }
                 return super.dispatchKeyEvent(event)
@@ -583,14 +601,11 @@ class IslandService : AccessibilityService() {
      * его закрывает «Назад» (клавиатура прячется) или смахивание плашки вверх.
      */
     private fun onOutsideTouch() {
-        val inputOpen = IslandBus.isInputFocused
+        val replyOpen = IslandBus.reply.value != null
         when (com.akira.island.core.outsideTouchDecision(IslandBus.expanded.value, IslandBus.messageDetail.value,
-            inputOpen, inputOpen && keyboardShown(), SettingsRepo.current.keepExpandedOnOutsideTouch)) {
+            replyOpen, replyOpen && keyboardShown(), SettingsRepo.current.keepExpandedOnOutsideTouch)) {
             com.akira.island.core.OutsideTouchDecision.KEEP -> Unit
-            com.akira.island.core.OutsideTouchDecision.CLOSE_REPLY -> {
-                IslandBus.reply.value = null
-                com.akira.island.gemini.GeminiController.closeInput()
-            }
+            com.akira.island.core.OutsideTouchDecision.CLOSE_REPLY -> IslandBus.reply.value = null
             com.akira.island.core.OutsideTouchDecision.COLLAPSE -> {
                 IslandBus.messageDetail.value = false
                 Controls.collapse()
@@ -790,6 +805,42 @@ class IslandService : AccessibilityService() {
         handler.postDelayed(showAgain, 1_600)
     }
 
+    private fun askGeminiAboutScreen() {
+        Controls.collapse()
+        backdrop?.hide()
+        bubbleBackdrop?.hide()
+        display?.alpha = 0f
+        handler.removeCallbacks(launchGeminiScreen)
+        handler.removeCallbacks(restoreAfterGeminiScreen)
+        handler.postDelayed(launchGeminiScreen, 140)
+        handler.postDelayed(restoreAfterGeminiScreen, 750)
+    }
+
+    private fun triggerSystemAssistantOverlay() {
+        val useShizuku = SettingsRepo.current.cardGemini && SettingsRepo.current.geminiShizuku &&
+            GeminiShizukuState.status.value == GeminiShizukuStatus.CONNECTED
+        if (useShizuku) {
+            scope.launch(Dispatchers.IO) {
+                val ok = geminiShizuku?.showAssistant() == true
+                if (!ok) {
+                    withContext(Dispatchers.Main.immediate) { launchAssistIntent() }
+                }
+            }
+            return
+        }
+        launchAssistIntent()
+    }
+
+    private fun launchAssistIntent() {
+        val opened = listOf(Intent.ACTION_ASSIST, Intent.ACTION_VOICE_COMMAND).any { action ->
+            runCatching {
+                startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+        }
+        if (!opened) Controls.openGemini(this)
+    }
+
     private fun onBoundsChanged() {
         scheduleBackdrop()
         scheduleTouchWindow()
@@ -967,7 +1018,6 @@ class IslandService : AccessibilityService() {
             IslandBus.shadeOpen.value = open
             if (open && collapseOnShade) {
                 IslandBus.reply.value = null
-                com.akira.island.gemini.GeminiController.closeInput()
                 Controls.collapse()
             }
         }
@@ -1021,11 +1071,13 @@ class IslandService : AccessibilityService() {
         val settings = SettingsRepo.current
         val checkShade = settings.collapseOnShade || settings.faceUnlockOnly
         val checkForeground = !IslandBus.keyguard.value && windowListChanged
-        val checkReply = IslandBus.isInputFocused
-        if (!checkShade && !checkForeground && !checkReply) return
+        val checkGemini = settings.cardGemini && settings.geminiPowerReact && windowListChanged
+        val checkReply = IslandBus.reply.value != null
+        if (!checkShade && !checkForeground && !checkReply && !checkGemini) return
         synchronized(windowsLock) {
             if (checkShade) pendingShade = true
             if (checkForeground) pendingForeground = true
+            if (checkGemini) pendingGeminiScan = true
             if (checkReply) pendingReply = true
         }
         windowsTrigger.trySend(Unit)
@@ -1056,6 +1108,13 @@ class IslandService : AccessibilityService() {
         val checkShade = settings.collapseOnShade || settings.faceUnlockOnly
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
+        if (settings.cardGemini && settings.geminiPowerReact &&
+            (pkg == GeminiLiveMonitor.PKG_GSA || pkg == GeminiLiveMonitor.PKG_BARD)
+        ) {
+            geminiMonitor?.onWindowEvent(pkg, cls)
+            synchronized(windowsLock) { pendingGeminiScan = true }
+            windowsTrigger.trySend(Unit)
+        }
         // Окно оплаты из сервисов Google (поднесли телефон к терминалу) — не «открытое приложение»
         if (pkg == PayMonitor.GMS && PayScreenParser.isGooglePaymentCandidate(cls)) {
             payReader?.onTapAndPay()
@@ -1133,6 +1192,10 @@ class IslandService : AccessibilityService() {
     override fun onDestroy() {
         IslandBus.pinnedActivity.value = null
         faceUnlock?.stop(); faceUnlock = null
+        geminiMonitor?.stop(); geminiMonitor = null
+        geminiShizuku?.stop(); geminiShizuku = null
+        Controls.hideGeminiOverlayAction = { false }
+        IslandBus.geminiOverlay.value = null
         IslandBus.overlayVisible.value = false
         NetworkRates.idleVisible.value = false
         networkRateMonitor?.stop(); networkRateMonitor = null
@@ -1147,6 +1210,8 @@ class IslandService : AccessibilityService() {
         stopService(Intent(this, KeepAliveService::class.java))
         handler.removeCallbacks(shoot)
         handler.removeCallbacks(showAgain)
+        handler.removeCallbacks(launchGeminiScreen)
+        handler.removeCallbacks(restoreAfterGeminiScreen)
         display?.removeCallbacks(touchUpdate)
         handler.removeCallbacks(touchUpdate)
         handler.removeCallbacks(touchSettle)

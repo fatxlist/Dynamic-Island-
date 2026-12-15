@@ -88,6 +88,7 @@ class NotifListener : NotificationListenerService() {
         IslandBus.live.value = emptyMap()
         IslandBus.ringingAlarms.value = emptySet()
         IslandBus.geminiLive.value = null
+        IslandBus.geminiTask.value = null
         IslandBus.pairly.value = null
         // The platform may unbind the listener after pressure or a package update. Rebind without
         // revoking access or asking the user to reinstall; cap retries to avoid a restart loop.
@@ -244,7 +245,7 @@ object NotificationParser {
             PairlyRouteResult.HANDLED_BANNER, PairlyRouteResult.SUPPRESS_DUPLICATE -> return true
             PairlyRouteResult.NONE -> Unit
         }
-        if (GeminiLiveMonitor.onPosted(context, sbn)) {
+        if (GeminiLiveMonitor.onPosted(context, sbn, initial)) {
             IslandBus.progress.updateKey(sbn.key, null)
             IslandBus.chrono.updateKey(sbn.key, null)
             IslandBus.live.updateKey(sbn.key, null)

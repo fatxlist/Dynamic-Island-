@@ -9,6 +9,8 @@ import com.akira.island.data.LauncherVisibility
 import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -33,11 +35,14 @@ internal fun dispatchMediaCommand(preferTransport: Boolean, transport: () -> Uni
 object Controls {
     @Volatile
     var mediaController: MediaController? = null
+    @Volatile
+    var geminiMediaController: MediaController? = null
 
     // Подставляет IslandService, пока он запущен
     var torchOn: () -> Unit = {}
     var torchOff: () -> Unit = {}
     var torchLevel: (Int) -> Unit = {}
+    var hideGeminiOverlayAction: () -> Boolean = { false }
 
     fun expand(id: String) {
         IslandBus.focus.value = id
@@ -207,6 +212,65 @@ object Controls {
             collapse()
         } else {
             Toast.makeText(context, tr("Gemini не найден", "Gemini not found"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun askGeminiAboutScreen() {
+        IslandBus.commands.tryEmit(ServiceCommand.ASK_GEMINI_SCREEN)
+    }
+
+    fun hideGeminiOverlay() {
+        hideGeminiOverlayAction()
+        IslandBus.geminiOverlay.value = null
+        if (IslandBus.focus.value == "gemini-overlay") collapse()
+    }
+
+    fun toggleGeminiAudioPlayback() {
+        val controller = geminiMediaController ?: return
+        runCatching {
+            val playback = controller.playbackState
+            val pause = playback?.state == PlaybackState.STATE_PLAYING || isPlaybackLoading(playback?.state)
+            val action = if (pause) PlaybackState.ACTION_PAUSE else PlaybackState.ACTION_PLAY
+            val key = if (pause) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
+            dispatchMediaCommand(
+                (playback?.actions ?: 0L) and action != 0L,
+                { if (pause) controller.transportControls.pause() else controller.transportControls.play() },
+                { controller.dispatchMediaPress(key) },
+            )
+        }
+    }
+
+    fun shareToGemini(context: Context, sender: String, text: String) {
+        val cleanText = text.trim()
+        val cleanSender = sender.trim()
+        val payload = when {
+            cleanSender.isNotBlank() && cleanText.isNotBlank() && !cleanText.startsWith(cleanSender) -> "$cleanSender: $cleanText"
+            cleanText.isNotBlank() -> cleanText
+            else -> cleanSender
+        }
+        if (payload.isBlank()) return
+        runCatching {
+            context.getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText("Gemini", payload))
+        }
+        IslandBus.messageDetail.value = false
+        IslandBus.noticeHold.value = false
+        IslandBus.notice.value = null
+        collapse()
+        val sent = listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox").any { pkg ->
+            runCatching {
+                val shareIntent = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, payload)
+                    .setPackage(pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(shareIntent)
+                true
+            }.getOrDefault(false)
+        }
+        if (!sent) {
+            Toast.makeText(context, tr("Скопировано для Gemini", "Copied for Gemini"), Toast.LENGTH_SHORT).show()
+            openGemini(context)
         }
     }
 
